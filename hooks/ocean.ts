@@ -10,6 +10,7 @@ export type View = {
   refillMs?: number // until the 5-hour window resets
   previewPct?: number // a shallower depth the person clicked to look at; the scene shows it
   enter?: 'up' | 'down' // play the ascend / descend transition in this drawing
+  fromPct?: number // with enter: the depth shown before, whose water fades out over the new one
   hour: number // hours since the epoch: picks this hour's special visitor
   kstHour?: number // 0..23 in Korea time (UTC+9): night conditions
   weekday?: number // 0 = Sunday, in Korea time: weekend conditions
@@ -679,6 +680,7 @@ const CSS =
   `.flapX{transform-box:fill-box;transform-origin:center;animation:flapX 3.2s ease-in-out infinite}@keyframes flapX{0%,100%{transform:scaleX(1)}50%{transform:scaleX(.8)}}` +
   `.shoal{animation:shoal 13s ease-in-out infinite}@keyframes shoal{0%,100%{transform:translate(0,0)}25%{transform:translate(-30px,40px)}50%{transform:translate(10px,70px)}75%{transform:translate(30px,20px)}}` +
   `.rise{animation:rise 24s linear infinite}@keyframes rise{0%{transform:translateY(0);opacity:0}10%{opacity:.85}100%{transform:translateY(-700px);opacity:0}}` +
+  `.fadeOut{animation:fadeOut 2.4s ease-out both}@keyframes fadeOut{from{opacity:1}to{opacity:0}}` +
   `.prog{transform-box:fill-box;transform-origin:left center;animation:prog ${PREVIEW_MS / 1000}s linear both}@keyframes prog{from{transform:scaleX(1)}to{transform:scaleX(0)}}` +
   `.swimR{animation:swimR 80s linear -40s infinite}@keyframes swimR{from{transform:translateX(-1300px)}to{transform:translateX(1300px)}}` +
   `.swimL{animation:swimL 110s linear -55s infinite}@keyframes swimL{from{transform:translateX(1300px)}to{transform:translateX(-1300px)}}` +
@@ -1013,6 +1015,10 @@ export function sceneSvg(v: View): string {
     CAUSTICS_DEFS +
     DEFS +
     `<rect width="1600" height="1000" fill="url(#sea)"/>` +
+    // A zone change crossfades the water colour; at rest (or under Reduce Motion) the overlay is invisible.
+    (v.enter && v.fromPct !== undefined
+      ? `<linearGradient id="seaFrom" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${water(v.fromPct)[0]}"/><stop offset="1" stop-color="${water(v.fromPct)[1]}"/></linearGradient><rect class="fadeOut" width="1600" height="1000" fill="url(#seaFrom)" opacity="0"/>`
+      : '') +
     (zoneOf(shown) <= 1 ? `<rect width="1600" height="300" fill="url(#topLight)" opacity="${zoneOf(shown) === 0 ? 1 : 0.4}"/>` : '') +
     `<g class="${v.enter === 'up' ? 'enUp' : v.enter === 'down' ? 'enDown' : ''}">${life(zoneOf(shown), shown, v)}</g>` +
     // Night in the shallow zones (20:00-05:00 Korea time): a moonlit blue over the scene.

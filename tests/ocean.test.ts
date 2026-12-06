@@ -170,3 +170,26 @@ test('the busiest scenes stay under the size limit', async () => {
     }
   }
 })
+
+test('a zone change crossfades the old water and slides the new scene in', async () => {
+  const svg = sceneSvg({ hasData: true, pct: 40, maxPct: 40, oxygen: 60, hour: 1, enter: 'down', fromPct: 30 })
+  expect(svg).toContain('seaFrom')
+  expect(svg).toContain('enDown')
+  expect(sceneSvg({ hasData: true, pct: 40, maxPct: 40, oxygen: 60, hour: 1 }).includes('seaFrom')).toBe(false)
+})
+
+test('/deep-sea off and on answer without reaching the model', async ($, on) => {
+  mock.store(on)
+  mock.clock(on, { now: Date.parse('2098-12-31T22:00:00Z') })
+  on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200_000 }, rateLimits: [] } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('command.register', () => ({ value: { command: 'deep-sea' } }))
+  on('theme.set', () => ({ value: { isDrawn: true, requestId: 'bg' } }))
+  on('theme.clear', () => ({ value: { isDrawn: false, reason: 'cleared' } }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const off = await $.command.run({ command: 'deep-sea', args: 'off' } as never)
+  expect(String((off as { text?: string }).text)).toContain('껐어요')
+  expect((off as { isTextDisplayOnly?: boolean }).isTextDisplayOnly).toBe(true)
+  const book = await $.command.run({ command: 'deep-sea', args: '' } as never)
+  expect(String((book as { text?: string }).text)).toContain('심해 도감')
+})

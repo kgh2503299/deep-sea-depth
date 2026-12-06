@@ -41,6 +41,8 @@ Times and dates are Korea time (UTC+9). The gauge names the guests on screen; th
 **More**
 
 - Type `/deep-sea` for your collection: who you have met, and the conditions of the rest. Its output never goes to the model.
+- `/deep-sea off` turns the backdrop off (so another theme mod can show) and `/deep-sea on` brings it back; the choice is kept across sessions.
+- Crossing into a new zone, the scene sinks into it and the water colour fades across.
 - The shallow zones turn to moonlit night from 20:00 to 05:00.
 - When the 5-hour window refills, bubbles pour up for a minute and the tank says so.
 - A gauge on the right shows the current depth and this week's maximum depth.
