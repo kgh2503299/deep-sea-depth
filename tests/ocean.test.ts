@@ -88,12 +88,30 @@ test('a click picks a shallower zone, the current one, or nothing', async () => 
 })
 
 test('special visitors follow the tank and the hour', async () => {
-  expect(visitorsOf(0, 1, 95)).toContain('돌고래 무리')
-  expect(visitorsOf(1, 1, 10)).toContain('상어')
-  expect(visitorsOf(3, 1, 10)).toEqual([])
+  expect(visitorsOf(0, 10, { hour: 1, oxygen: 95 })).toContain('돌고래 무리')
+  expect(visitorsOf(1, 40, { hour: 1, oxygen: 10 })).toContain('상어')
+  expect(visitorsOf(3, 85, { hour: 1, oxygen: 10 })).toEqual([])
   // Over a day, some hours bring a visitor to the sunlit zone and some do not.
   const day = Array.from({ length: 24 }, (_, h) => visitorOf(0, 500_000 + h))
   expect(day.some(v => v !== undefined)).toBe(true)
   expect(day.some(v => v === undefined)).toBe(true)
   expect(sceneSvg({ hasData: true, pct: 10, maxPct: 10, oxygen: 95, hour: 0 }).includes('특별 손님')).toBe(true)
+})
+
+test('more special conditions: weekend, night, treasure, trench, pearl', async () => {
+  expect(visitorsOf(0, 10, { hour: 1, oxygen: 60, weekday: 6, kstHour: 12 })).toContain('아기 바다거북')
+  expect(visitorsOf(0, 10, { hour: 1, oxygen: 60, weekday: 3, kstHour: 12 }).includes('아기 바다거북')).toBe(false)
+  expect(visitorsOf(0, 10, { hour: 1, oxygen: 60, weekday: 3, kstHour: 22 })).toContain('산호 산란')
+  expect(visitorsOf(0, 10, { hour: 1, oxygen: 60, weekday: 3, kstHour: 9 }).includes('산호 산란')).toBe(false)
+  expect(visitorsOf(2, 70, { hour: 1, oxygen: 60 })).toContain('난파선 보물')
+  expect(visitorsOf(2, 70, { hour: 1, oxygen: 30 }).includes('난파선 보물')).toBe(false)
+  expect(visitorsOf(4, 99.5, { hour: 1, oxygen: 60 })).toContain('챌린저 해연 깃발')
+  expect(visitorsOf(4, 93, { hour: 1, oxygen: 60 }).includes('챌린저 해연 깃발')).toBe(false)
+  const day = Array.from({ length: 48 }, (_, h) => visitorsOf(0, 10, { hour: 600_000 + h, oxygen: 60, weekday: 3, kstHour: 12 }))
+  expect(day.some(l => l.includes('진주조개'))).toBe(true)
+  expect(day.some(l => !l.includes('진주조개'))).toBe(true)
+  // Korea time: 2026-12-05 15:00 UTC is Sunday 00:00 KST.
+  const v = viewOf(undefined, undefined, Date.parse('2026-12-05T15:00:00Z'))
+  expect(v.weekday).toBe(0)
+  expect(v.kstHour).toBe(0)
 })

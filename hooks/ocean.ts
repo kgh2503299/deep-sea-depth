@@ -11,6 +11,8 @@ export type View = {
   previewPct?: number // a shallower depth the person clicked to look at; the scene shows it
   enter?: 'up' | 'down' // play the ascend / descend transition in this drawing
   hour: number // hours since the epoch: picks this hour's special visitor
+  kstHour?: number // 0..23 in Korea time (UTC+9): night conditions
+  weekday?: number // 0 = Sunday, in Korea time: weekend conditions
 }
 
 export const PREVIEW_MS = 10_000
@@ -99,6 +101,8 @@ export function viewOf(week: Week | undefined, five: Reading | undefined, now: n
     oxygen: five === undefined ? undefined : fiveOver ? 100 : 100 - clampPct(five.pct),
     refillMs,
     hour: Math.floor(now / HOUR),
+    kstHour: new Date(now + 9 * HOUR).getUTCHours(),
+    weekday: new Date(now + 9 * HOUR).getUTCDay(),
   }
 }
 
@@ -399,15 +403,64 @@ function visitorArt(name: string): string {
   }
 }
 
-/** The visitors a scene shows: the hourly one, dolphins when the tank is nearly full, a shark when it runs low. */
-export function visitorsOf(zone: number, hour: number, oxygen: number | undefined): string[] {
+type SpecialContext = Pick<View, 'hour' | 'oxygen' | 'kstHour' | 'weekday'>
+
+/**
+ * The special guests a scene shows, each with its condition:
+ * the hourly visitor; dolphins at 90%+ oxygen; a shark below 20%; the pearl clam opening (2 hours in 10);
+ * baby turtles at weekends; coral spawning at night (20:00-05:00 Korea time); the wreck's treasure
+ * glittering at 50%+ oxygen; a flag at the bottom of the trench once you pass 10,000 m.
+ */
+export function visitorsOf(zone: number, pct: number, v: SpecialContext): string[] {
+  const { hour, oxygen } = v
   const list: string[] = []
   const hourly = visitorOf(zone, hour)
   if (hourly) list.push(hourly)
   if (zone === 0 && oxygen !== undefined && oxygen >= 90) list.push('돌고래 무리')
   if (zone <= 1 && oxygen !== undefined && oxygen < 20) list.push('상어')
+  const luck = (Math.imul(hour, 2654435761) >>> 0) % 10
+  if (zone === 0 && (luck === 4 || luck === 5)) list.push('진주조개')
+  const day = v.weekday ?? 3
+  if (zone === 0 && (day === 0 || day === 6)) list.push('아기 바다거북')
+  const kh = v.kstHour ?? 12
+  if (zone === 0 && (kh >= 20 || kh < 5)) list.push('산호 산란')
+  if (zone === 2 && oxygen !== undefined && oxygen >= 50) list.push('난파선 보물')
+  if (zone === 4 && depthFromPct(pct) >= 10_000) list.push('챌린저 해연 깃발')
   return list
 }
+
+// Pearl clam: closed most hours; open, a pearl glows inside.
+const clam = (open: boolean) =>
+  `<path d="M-34 0Q0 24 34 0Q0 8-34 0Z" fill="#a8957e"/>` +
+  (open
+    ? `<g class="glow" filter="url(#glowF)"><circle cx="2" cy="-4" r="8" fill="#fffaf0"/></g>` +
+      `<g transform="rotate(-38 -34 0)"><path d="M-34 0Q0-32 34 0Q0-6-34 0Z" fill="#d8c8b4"/><path d="M-20-8Q0-22 20-8" stroke="#b8a690" stroke-width="2" fill="none"/></g>`
+    : `<path d="M-34 0Q0-30 34 0Q0-6-34 0Z" fill="#d8c8b4"/><path d="M-20-8Q0-22 20-8M-10-4Q0-14 10-4" stroke="#b8a690" stroke-width="2" fill="none"/>`)
+
+// Treasure chest by the wreck: shut, or open with gold glittering.
+const chest = (open: boolean) =>
+  `<rect x="-40" y="-30" width="80" height="40" rx="4" fill="#5a3a1c"/><path d="M-40-18H40M-40-4H40" stroke="#c9a227" stroke-width="3"/>` +
+  (open
+    ? `<g filter="url(#glowF)"><ellipse cx="0" cy="-32" rx="34" ry="9" fill="#ffd34d"/>` +
+      [-20, -8, 6, 18].map((x, i) => `<circle class="chase" style="animation-delay:-${(i * 0.7).toFixed(1)}s" cx="${x}" cy="-${44 + (i % 2) * 8}" r="3" fill="#fff6c2" opacity=".3"/>`).join('') +
+      `</g><g transform="rotate(-40 -40 -30)"><path d="M-40-30Q0-62 40-30Z" fill="#6b4422" stroke="#c9a227" stroke-width="3"/></g>`
+    : `<path d="M-40-30Q0-62 40-30Z" fill="#6b4422" stroke="#c9a227" stroke-width="3"/>`)
+
+// Coral spawning: after dark, pink eggs drift up from the reef.
+const spawning =
+  `<g filter="url(#glowF)">` +
+  scatter(28, 53)
+    .map(([x, y, r]) => {
+      const base = [140, 560, 1180][Math.floor(r * 3)] ?? 560
+      return `<circle class="rise" style="animation-delay:-${(y / 1000 * 24).toFixed(1)}s" cx="${(base - 60 + (x / 1600) * 120).toFixed(0)}" cy="${(900 - (y / 1000) * 80).toFixed(0)}" r="${(2 + r * 2).toFixed(1)}" fill="#ffb3d1" opacity=".5"/>`
+    })
+    .join('') +
+  `</g>`
+
+// A flag planted at the bottom of the trench.
+const flag =
+  `<path d="M0 0V-90" stroke="#cfd8dc" stroke-width="4"/><g class="sway"><path d="M0-90H54L44-76L54-62H0Z" fill="#ff5252"/></g>` +
+  `<text x="0" y="18" font-size="13" fill="#e3f2fd" text-anchor="middle">챌린저 해연</text>`
 
 // The burst of bubbles that streams past during a transition; hidden at rest (opacity 0).
 const rush = (dir: 'up' | 'down') =>
@@ -433,6 +486,14 @@ const CSS =
   `.rushU{animation:rushU 1.6s ease-out both}@keyframes rushU{from{transform:translateY(300px);opacity:.9}to{transform:translateY(-500px);opacity:0}}` +
   `.flap{transform-box:fill-box;transform-origin:center;animation:flap 4s ease-in-out infinite}@keyframes flap{0%,100%{transform:scaleY(1)}50%{transform:scaleY(.55)}}` +
   `.porpoise{animation:porpoise 3.5s ease-in-out infinite}@keyframes porpoise{0%,100%{transform:translateY(0)}50%{transform:translateY(-40px)}}` +
+  // Wandering paths with a turn when the direction flips, so swimmers do not glide in straight lines.
+  `.wanderA{animation:wanderA 48s ease-in-out infinite}@keyframes wanderA{0%,100%{transform:translate(0,0)}22%{transform:translate(170px,-60px)}44%{transform:translate(300px,20px)}64%{transform:translate(150px,90px)}84%{transform:translate(-30px,30px)}}` +
+  `.turnA{transform-box:fill-box;transform-origin:center;animation:turnA 48s linear infinite}@keyframes turnA{0%,43%{transform:scaleX(1)}46%,82%{transform:scaleX(-1)}85%,100%{transform:scaleX(1)}}` +
+  `.wanderC{animation:wanderC 56s ease-in-out infinite}@keyframes wanderC{0%,100%{transform:translate(0,0)}30%{transform:translate(380px,-30px)}50%{transform:translate(420px,-60px)}80%{transform:translate(60px,-20px)}}` +
+  `.turnC{transform-box:fill-box;transform-origin:center;animation:turnC 56s linear infinite}@keyframes turnC{0%,48%{transform:scaleX(1)}52%,97%{transform:scaleX(-1)}99%,100%{transform:scaleX(1)}}` +
+  `.flapX{transform-box:fill-box;transform-origin:center;animation:flapX 3.2s ease-in-out infinite}@keyframes flapX{0%,100%{transform:scaleX(1)}50%{transform:scaleX(.8)}}` +
+  `.shoal{animation:shoal 13s ease-in-out infinite}@keyframes shoal{0%,100%{transform:translate(0,0)}25%{transform:translate(-30px,40px)}50%{transform:translate(10px,70px)}75%{transform:translate(30px,20px)}}` +
+  `.rise{animation:rise 24s linear infinite}@keyframes rise{0%{transform:translateY(0);opacity:0}10%{opacity:.85}100%{transform:translateY(-700px);opacity:0}}` +
   `.prog{transform-box:fill-box;transform-origin:left center;animation:prog ${PREVIEW_MS / 1000}s linear both}@keyframes prog{from{transform:scaleX(1)}to{transform:scaleX(0)}}` +
   `.swimR{animation:swimR 80s linear -40s infinite}@keyframes swimR{from{transform:translateX(-1300px)}to{transform:translateX(1300px)}}` +
   `.swimL{animation:swimL 110s linear -55s infinite}@keyframes swimL{from{transform:translateX(1300px)}to{transform:translateX(-1300px)}}` +
@@ -501,7 +562,9 @@ function clump(zone: number, seed: number): string {
 const frame = (zone: number) =>
   clump(zone, 13) + `<g transform="translate(1600 0) scale(-1 1)">${clump(zone, 29)}</g>`
 
-function life(zone: number, pct: number, oxygen: number | undefined, hour: number): string {
+function life(zone: number, pct: number, v: View): string {
+  const oxygen = v.oxygen
+  const specials = visitorsOf(zone, pct, v)
   const nb = oxygen === undefined ? 3 : Math.ceil(oxygen / 20)
   const parts: string[] = []
   const seabed = (c: string) =>
@@ -525,9 +588,9 @@ function life(zone: number, pct: number, oxygen: number | undefined, hour: numbe
     parts.push(caustics)
     parts.push(g(140, 945, 1, coral), g(560, 955, 0.8, coral), g(1180, 950, 0.9, coral))
     const school = [[0, 0], [70, -30], [60, 34], [140, 6], [130, -50], [200, 30]]
-      .map(([x, y], i) => g(x ?? 0, y ?? 0, 0.8, fish(i % 2 ? '#ffb02e' : '#3fd0ff')))
+      .map(([x, y], i) => g(x ?? 0, y ?? 0, 0.8, `<g class="bob" style="animation-duration:${2.5 + (i % 3) * 0.8}s;animation-delay:-${i * 0.7}s">${fish(i % 2 ? '#ffb02e' : '#3fd0ff')}</g>`))
       .join('')
-    parts.push(`<g transform="translate(500 620)"><g class="swimR">${school}</g></g>`)
+    parts.push(`<g transform="translate(500 620)"><g class="swimR"><g class="shoal">${school}</g></g></g>`)
     parts.push(g(900, 300, 1, turtle, 'swimL', true))
     // Familiar reef life on and over the sand.
     parts.push(g(300, 940, 1, anemone), g(290, 905, 1, `<g class="bob" style="animation-duration:4s">${clownfish}</g>`), g(318, 890, 0.8, `<g class="bob" style="animation-duration:5s;animation-delay:-2s">${clownfish}</g>`))
@@ -535,12 +598,14 @@ function life(zone: number, pct: number, oxygen: number | undefined, hour: numbe
     parts.push(g(210, 840, 1, `<g class="bob" style="animation-duration:6s">${seahorse}</g>`))
     parts.push(g(1180, 240, 1, `<g class="bob" style="animation-duration:9s">${moonJelly}</g>`), g(1260, 430, 0.7, `<g class="bob" style="animation-duration:8s;animation-delay:-3s">${moonJelly}</g>`))
     const sardines = scatter(14, 31)
-      .map(([x, y]) => g((x / 1600) * 220, (y / 1000) * 80, 0.35, fish('#c9d6df')))
+      .map(([x, y, r]) => g((x / 1600) * 220, (y / 1000) * 80, 0.35, `<g class="bob" style="animation-duration:${(2 + r * 2).toFixed(1)}s;animation-delay:-${(r * 3).toFixed(1)}s">${fish('#c9d6df')}</g>`, '', true))
       .join('')
-    parts.push(`<g transform="translate(700 170)"><g class="swimL" style="animation-duration:70s">${sardines}</g></g>`)
-    parts.push(g(600, 890, 1, stingray, 'swimR'))
-    parts.push(g(330, 420, 1, `<g class="bob">${diver}</g>`))
-    parts.push(bubbles(400, 385, nb))
+    parts.push(`<g transform="translate(700 170)"><g class="swimL" style="animation-duration:70s"><g class="shoal" style="animation-duration:9s">${sardines}</g></g></g>`)
+    // The ray glides head-first along the floor, flapping, and turns round at the end of its run.
+    parts.push(g(480, 885, 1, `<g class="turnC"><g transform="rotate(90)"><g class="flapX">${stingray}</g></g></g>`, 'wanderC'))
+    // The diver wanders, turning to face the way it swims; its bubbles rise from where it is.
+    parts.push(g(300, 420, 1, `<g class="turnA"><g class="bob">${diver}</g></g>${bubbles(20, -30, nb)}`, 'wanderA'))
+    parts.push(g(560, 945, 1, clam(specials.includes('진주조개'))))
   } else if (zone === 1) {
     parts.push(g(700, 250, 0.9, whale, 'swimL', true))
     parts.push(g(500, 560, 1.1, shark, 'swimR'))
@@ -564,7 +629,7 @@ function life(zone: number, pct: number, oxygen: number | undefined, hour: numbe
     parts.push(`<g class="snowNear">${near}</g><g class="snowNear" style="animation-delay:-14s">${near}</g>`)
     if (zone === 2) {
       seabed('#0b1a2a')
-      parts.push(g(110, 880, 1, wreck))
+      parts.push(g(110, 880, 1, wreck), g(470, 905, 0.9, chest(specials.includes('난파선 보물'))))
       parts.push(g(900, 360, 0.9, squid, 'swimL', true))
       parts.push(g(1250, 300, 1, `<g class="bob" style="animation-delay:-2s">${combJelly}</g>`))
       parts.push(g(420, 300, 0.8, `<g class="bob">${sub(true)}</g>`))
@@ -586,8 +651,17 @@ function life(zone: number, pct: number, oxygen: number | undefined, hour: numbe
       parts.push(bubbles(500, 470, nb))
     }
   }
-  for (const name of visitorsOf(zone, hour, oxygen)) {
-    if (name === '돌고래 무리') {
+  for (const name of specials) {
+    if (name === '진주조개' || name === '난파선 보물') {
+      // drawn in place above: the clam opens, the chest glitters
+    } else if (name === '아기 바다거북') {
+      const babies = [0, 1, 2].map(i => g(-i * 70, (i % 2) * 18, 0.35, `<g class="bob" style="animation-duration:${3 + i}s">${turtle}</g>`)).join('')
+      parts.push(`<g transform="translate(260 560)"><g class="swimR" style="animation-duration:62s">${babies}</g></g>`)
+    } else if (name === '산호 산란') {
+      parts.push(spawning)
+    } else if (name === '챌린저 해연 깃발') {
+      parts.push(g(780, 965, 1, flag))
+    } else if (name === '돌고래 무리') {
       const pod = [0, 1, 2].map(i => g(i * 150, (i % 2) * 40, 0.8, `<g class="porpoise" style="animation-delay:-${i * 1.1}s">${dolphin}</g>`)).join('')
       parts.push(`<g transform="translate(450 150)"><g class="swimR" style="animation-duration:45s">${pod}</g></g>`)
     } else if (name === '상어') {
@@ -603,10 +677,15 @@ function life(zone: number, pct: number, oxygen: number | undefined, hour: numbe
 // A caption over the gauge naming the special visitors on screen.
 function guests(v: View): string {
   const shown = v.previewPct ?? v.pct
-  const names = visitorsOf(zoneOf(shown), v.hour, v.oxygen)
-  return names.length === 0
-    ? ''
-    : `<text x="150" y="146" font-size="13" font-weight="bold" fill="#ffe08a" stroke="#02101c" stroke-width="3" paint-order="stroke" text-anchor="middle">특별 손님: ${names.join(', ')}</text>`
+  const names = visitorsOf(zoneOf(shown), shown, v)
+  const lines: string[] = []
+  for (let i = 0; i < names.length; i += 2) lines.push(names.slice(i, i + 2).join(', '))
+  return lines
+    .map(
+      (line, i) =>
+        `<text x="150" y="${146 - (lines.length - 1 - i) * 17}" font-size="13" font-weight="bold" fill="#ffe08a" stroke="#02101c" stroke-width="3" paint-order="stroke" text-anchor="middle">${i === 0 ? '특별 손님: ' : ''}${line}</text>`,
+    )
+    .join('')
 }
 
 function hud(v: View): string {
@@ -672,7 +751,7 @@ export function sceneSvg(v: View): string {
     DEFS +
     `<rect width="1600" height="1000" fill="url(#sea)"/>` +
     (zoneOf(shown) <= 1 ? `<rect width="1600" height="300" fill="url(#topLight)" opacity="${zoneOf(shown) === 0 ? 1 : 0.4}"/>` : '') +
-    `<g class="${v.enter === 'up' ? 'enUp' : v.enter === 'down' ? 'enDown' : ''}">${life(zoneOf(shown), shown, v.oxygen, v.hour)}</g>` +
+    `<g class="${v.enter === 'up' ? 'enUp' : v.enter === 'down' ? 'enDown' : ''}">${life(zoneOf(shown), shown, v)}</g>` +
     `<rect width="1600" height="1000" fill="url(#vig)"/>` +
     (v.enter ? rush(v.enter) : '') +
     // The desktop app frosts its side panels but not the transcript, so the scene veils the
