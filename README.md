@@ -8,25 +8,41 @@ A Claude Code mod that turns your usage into a dive. The more of your **weekly l
 
 | Weekly usage | Zone | Depth | Sea life |
 |---|---|---|---|
-| 0–35% | Sunlit | 0–200 m | diver, coral reef with caustic light, clownfish and anemone, seahorse, octopus, crab, starfish, stingray, moon jellies, sardines, sea turtle |
-| 35–60% | Twilight | 200–1,000 m | whale, shark, lanternfish with belly lights, submarine |
-| 60–80% | Midnight | 1,000–4,000 m | shipwreck, giant squid, rainbow comb jelly |
-| 80–92% | Abyss | 4,000–6,000 m | black smoker vent with tube worms, anglerfish, Atolla jellyfish |
-| 92–100% | Hadal | 6,000–11,000 m | trench, snailfish, glowing siphonophore |
+| 0–35% | Sunlit | 0–200 m | diver, coral reef with caustic light, clownfish and anemone, seahorse, octopus, crab, starfish, stingray, moon jellies, sardines, sea turtle; seagrass in front |
+| 35–60% | Twilight | 200–1,000 m | whale, shark, lanternfish with belly lights, submarine; sea fans and sponges in front |
+| 60–80% | Midnight | 1,000–4,000 m | shipwreck, giant squid, rainbow comb jelly; cold-water coral and glowing sea pens in front |
+| 80–92% | Abyss | 4,000–6,000 m | black smoker vent with tube worms, anglerfish, Atolla jellyfish; glass sponges, sea lilies, sea cucumbers |
+| 92–100% | Hadal | 6,000–11,000 m | trench, snailfish, glowing siphonophore; bare rock |
 
-**Special visitors**
+Plants need light, so they only grow in the sunlit zone. Deeper, the foreground is animals that need none.
 
-- Some hours bring a visitor: a humpback whale, manta ray, whale shark or orcas in the shallow zones, a sperm whale in the midnight zone.
-- Dolphins play near the surface while your oxygen tank is 90% full or more.
-- A shark closes in when the tank drops below 20%.
-- The pearl clam on the reef floor opens about 2 hours in 10.
-- Baby sea turtles swim by at weekends, and the coral spawns after dark (20:00–05:00 Korea time).
-- The treasure chest by the shipwreck glitters while your tank is at 50% or more.
-- Pass 10,000 m and a flag marks the Challenger Deep.
-- The gauge names today's visitors on screen.
+**Special guests**
+
+| Guest | When | Zone |
+|---|---|---|
+| ★ Mermaid, Megalodon, Kraken, Atlantis ruins, Abyss ghost | 0.3% of hours each, one legend per zone | sunlit → hadal |
+| ◆ Blue whale, ocean sunfish, oarfish, dumbo octopus | 5% of hours each | by zone |
+| Humpback whale, manta ray, whale shark, orcas, sperm whale | 4 hours in 10, one per hour | sunlit to midnight |
+| Dolphins | oxygen 90% or more | sunlit |
+| Shark | oxygen below 20% | sunlit, twilight |
+| Pearl clam opens | about 2 hours in 10 | sunlit |
+| Baby sea turtles | Saturdays and Sundays | sunlit |
+| Coral spawning, glowing plankton | night, 20:00–05:00 | sunlit (plankton also twilight) |
+| Full moon | night, within 1.5 days of a full moon | sunlit, twilight |
+| Friday parade | Friday from 18:00 | sunlit, twilight |
+| Jellyfish bloom | June to August | sunlit |
+| Yellowtail school | December to February | sunlit |
+| Christmas coral | December 20–26 | sunlit, twilight |
+| Treasure chest glitters | oxygen 50% or more | midnight |
+| Challenger Deep flag | deeper than 10,000 m | hadal |
+
+Times and dates are Korea time (UTC+9). The gauge names the guests on screen; the first time you meet a rare guest or a legend, a toast tells you.
 
 **More**
 
+- Type `/deep-sea` for your collection: who you have met, and the conditions of the rest. Its output never goes to the model.
+- The shallow zones turn to moonlit night from 20:00 to 05:00.
+- When the 5-hour window refills, bubbles pour up for a minute and the tank says so.
 - A gauge on the right shows the current depth and this week's maximum depth.
 - Click a shallower zone on the gauge to look at it for 10 seconds; the scene then sinks back to where you are. Zones deeper than your current depth stay locked.
 - The oxygen tank shows how much of the 5-hour window is left. It turns red below 20% and tells you when it refills.

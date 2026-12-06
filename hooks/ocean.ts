@@ -13,6 +13,10 @@ export type View = {
   hour: number // hours since the epoch: picks this hour's special visitor
   kstHour?: number // 0..23 in Korea time (UTC+9): night conditions
   weekday?: number // 0 = Sunday, in Korea time: weekend conditions
+  month?: number // 1..12, Korea time: seasonal guests
+  date?: number // day of the month, Korea time
+  moonDay?: number // days since the last new moon, 0..29.5
+  refilled?: boolean // the 5-hour tank just refilled: play the refill burst
 }
 
 export const PREVIEW_MS = 10_000
@@ -103,8 +107,17 @@ export function viewOf(week: Week | undefined, five: Reading | undefined, now: n
     hour: Math.floor(now / HOUR),
     kstHour: new Date(now + 9 * HOUR).getUTCHours(),
     weekday: new Date(now + 9 * HOUR).getUTCDay(),
+    month: new Date(now + 9 * HOUR).getUTCMonth() + 1,
+    date: new Date(now + 9 * HOUR).getUTCDate(),
+    moonDay: moonDayOf(now),
   }
 }
+
+// Mean synodic month from a known new moon (2000-01-06 18:14 UTC): accurate to within a day.
+const DAY = 86_400_000
+const SYNODIC = 29.530588853 * DAY
+const NEW_MOON = Date.UTC(2000, 0, 6, 18, 14)
+export const moonDayOf = (now: number) => ((((now - NEW_MOON) % SYNODIC) + SYNODIC) % SYNODIC) / DAY
 
 export const meters = (n: number) => `${String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',')}m`
 
@@ -403,17 +416,41 @@ function visitorArt(name: string): string {
   }
 }
 
-type SpecialContext = Pick<View, 'hour' | 'oxygen' | 'kstHour' | 'weekday'>
+type SpecialContext = Pick<View, 'hour' | 'oxygen' | 'kstHour' | 'weekday' | 'month' | 'date' | 'moonDay'>
+
+// Rare guests: real animals seldom seen, each 5% of hours in its zones. Legends: myths, 0.3% of hours.
+export const RARE_BY_ZONE = [['흰수염고래', '개복치'], ['흰수염고래', '산갈치'], ['산갈치'], ['덤보문어'], ['덤보문어']]
+export const LEGEND_BY_ZONE = ['인어', '메갈로돈', '크라켄', '아틀란티스 유적', '심해 유령']
+export const RARE_PER_MILLE = 50
+export const LEGEND_PER_MILLE = 3
+
+// An independent roll per hour and salt, 0..999.
+const roll = (hour: number, salt: number) => (Math.imul((hour ^ salt) >>> 0, 2246822519) >>> 0) % 1000
+
+const isNight = (v: SpecialContext) => {
+  const kh = v.kstHour ?? 12
+  return kh >= 20 || kh < 5
+}
+const isFullMoon = (v: SpecialContext) => v.moonDay !== undefined && Math.abs(v.moonDay - 14.77) < 1.5
 
 /**
- * The special guests a scene shows, each with its condition:
- * the hourly visitor; dolphins at 90%+ oxygen; a shark below 20%; the pearl clam opening (2 hours in 10);
- * baby turtles at weekends; coral spawning at night (20:00-05:00 Korea time); the wreck's treasure
- * glittering at 50%+ oxygen; a flag at the bottom of the trench once you pass 10,000 m.
+ * The special guests a scene shows, legends first, then rare guests, then the rest:
+ * legends (0.3% of hours) and rare guests (5%), each by zone; the hourly visitor (4 hours in 10);
+ * dolphins at 90%+ oxygen; a shark below 20%; the pearl clam opening (2 hours in 10); baby turtles at
+ * weekends; coral spawning, glowing plankton and, at full moon, moonlight, at night (20:00-05:00 Korea
+ * time); the Friday-evening parade; a summer jellyfish bloom; winter yellowtail; Christmas coral
+ * (Dec 20-26); the wreck's treasure at 50%+ oxygen; a flag at the bottom of the trench past 10,000 m.
  */
 export function visitorsOf(zone: number, pct: number, v: SpecialContext): string[] {
   const { hour, oxygen } = v
+  const legends: string[] = []
+  const rares: string[] = []
   const list: string[] = []
+  const legend = LEGEND_BY_ZONE[zone]
+  if (legend && roll(hour, 0x9e37 + zone * 7919) < LEGEND_PER_MILLE) legends.push(legend)
+  ;(RARE_BY_ZONE[zone] ?? []).forEach((name, i) => {
+    if (roll(hour, 0x51ed + i * 977 + zone * 131) < RARE_PER_MILLE) rares.push(name)
+  })
   const hourly = visitorOf(zone, hour)
   if (hourly) list.push(hourly)
   if (zone === 0 && oxygen !== undefined && oxygen >= 90) list.push('돌고래 무리')
@@ -422,12 +459,148 @@ export function visitorsOf(zone: number, pct: number, v: SpecialContext): string
   if (zone === 0 && (luck === 4 || luck === 5)) list.push('진주조개')
   const day = v.weekday ?? 3
   if (zone === 0 && (day === 0 || day === 6)) list.push('아기 바다거북')
-  const kh = v.kstHour ?? 12
-  if (zone === 0 && (kh >= 20 || kh < 5)) list.push('산호 산란')
+  const night = isNight(v)
+  if (zone === 0 && night) list.push('산호 산란')
+  if (zone <= 1 && night) list.push('야광 플랑크톤')
+  if (zone <= 1 && night && isFullMoon(v)) list.push('보름달')
+  if (zone <= 1 && day === 5 && (v.kstHour ?? 0) >= 18) list.push('불금 퍼레이드')
+  const m = v.month ?? 0
+  if (zone === 0 && m >= 6 && m <= 8) list.push('해파리 대발생')
+  if (zone === 0 && (m === 12 || (m >= 1 && m <= 2))) list.push('방어 떼')
+  if (zone <= 1 && m === 12 && (v.date ?? 0) >= 20 && (v.date ?? 0) <= 26) list.push('크리스마스 산호')
   if (zone === 2 && oxygen !== undefined && oxygen >= 50) list.push('난파선 보물')
   if (zone === 4 && depthFromPct(pct) >= 10_000) list.push('챌린저 해연 깃발')
-  return list
+  return [...legends, ...rares, ...list]
 }
+
+export type Tier = 'legend' | 'rare' | 'normal'
+export const tierOf = (name: string): Tier =>
+  LEGEND_BY_ZONE.includes(name) ? 'legend' : RARE_BY_ZONE.some(z => z.includes(name)) ? 'rare' : 'normal'
+
+// Every guest the collection counts, with the condition it says.
+export const CATALOG: [string, string][] = [
+  ['인어', '전설 · 햇빛층, 0.3% 확률'],
+  ['메갈로돈', '전설 · 박명층, 0.3% 확률'],
+  ['크라켄', '전설 · 자정층, 0.3% 확률'],
+  ['아틀란티스 유적', '전설 · 심해층, 0.3% 확률'],
+  ['심해 유령', '전설 · 초심해층, 0.3% 확률'],
+  ['흰수염고래', '희귀 · 햇빛층·박명층, 5% 확률'],
+  ['개복치', '희귀 · 햇빛층, 5% 확률'],
+  ['산갈치', '희귀 · 박명층·자정층, 5% 확률'],
+  ['덤보문어', '희귀 · 심해층·초심해층, 5% 확률'],
+  ['혹등고래', '시간별 손님 · 햇빛층'],
+  ['만타가오리', '시간별 손님 · 햇빛층·박명층'],
+  ['고래상어', '시간별 손님 · 햇빛층·박명층'],
+  ['범고래', '시간별 손님 · 햇빛층·박명층'],
+  ['향고래', '시간별 손님 · 자정층'],
+  ['돌고래 무리', '햇빛층 · 산소 90% 이상'],
+  ['상어', '햇빛층·박명층 · 산소 20% 미만'],
+  ['진주조개', '햇빛층 · 10시간 중 약 2시간'],
+  ['아기 바다거북', '햇빛층 · 토·일요일'],
+  ['산호 산란', '햇빛층 · 밤 20시~새벽 5시'],
+  ['야광 플랑크톤', '햇빛층·박명층 · 밤'],
+  ['보름달', '햇빛층·박명층 · 보름달 전후 밤'],
+  ['불금 퍼레이드', '햇빛층·박명층 · 금요일 18시 이후'],
+  ['해파리 대발생', '햇빛층 · 6~8월'],
+  ['방어 떼', '햇빛층 · 12~2월'],
+  ['크리스마스 산호', '햇빛층·박명층 · 12월 20~26일'],
+  ['난파선 보물', '자정층 · 산소 50% 이상'],
+  ['챌린저 해연 깃발', '초심해층 · 수심 10,000m 이상'],
+]
+
+/** The /deep-sea collection: who you have met, and the conditions of those you have not. */
+export function collectionText(seen: readonly string[]): string {
+  const met = CATALOG.filter(([n]) => seen.includes(n)).length
+  const mark = (n: string) => (seen.includes(n) ? '✓' : '·')
+  const rows = CATALOG.map(([n, how]) => `${mark(n)} ${seen.includes(n) ? n : '???'}  —  ${how}`)
+  return [`🌊 심해 도감 ${met}/${CATALOG.length}`, '', ...rows].join('\n')
+}
+
+// ---------- rare and legendary art ----------
+
+const blueWhale =
+  `<path d="M-420 0L-500-50L-480 0L-500 46Z" fill="#3d5a73"/><path d="M-200-38L-182-60L-162-40Z" fill="#3d5a73"/>` +
+  `<path d="M-430 0C-360-50 200-70 400-24C432-14 432 18 400 26C200 56-360 44-430 0Z" fill="#56789a"/>` +
+  `<path d="M-430 0C-360-50 200-70 400-24C432-14 432 18 400 26C200 56-360 44-430 0Z" fill="url(#shade)"/>` +
+  scatter(22, 61).map(([x, y]) => `<ellipse cx="${((x / 1600) * 640 - 300).toFixed(0)}" cy="${((y / 1000) * 40 - 26).toFixed(0)}" rx="7" ry="4" fill="#8fadc6" opacity=".45"/>`).join('') +
+  `<path d="M-120 30C40 46 240 40 390 18" stroke="#c4d3df" stroke-width="3" fill="none" opacity=".5"/>` +
+  `<path d="M60 22L-20 86L90 32Z" fill="#3d5a73"/><circle cx="330" cy="-2" r="5" fill="#0b1520"/>`
+
+const sunfish =
+  `<path d="M0-130L24-60L-24-60Z" fill="#8a9aa6"/><path d="M0 130L24 60L-24 60Z" fill="#8a9aa6"/>` +
+  `<ellipse rx="90" ry="80" fill="#a9b7c1"/><ellipse rx="90" ry="80" fill="url(#shade)"/>` +
+  `<path d="M-88-40Q-122 0-88 40Z" fill="#8a9aa6"/><circle cx="52" cy="-18" r="8" fill="#20303a"/>` +
+  `<path d="M84 4Q92 10 84 16" stroke="#20303a" stroke-width="3" fill="none"/>`
+
+const oarWave = Array.from({ length: 9 }, (_, i) => `Q${-240 + i * 60} ${i % 2 ? 14 : -14} ${-210 + i * 60} 0`).join('')
+const oarfish =
+  `<path d="M-270 0${oarWave}" stroke="#d7dde3" stroke-width="18" stroke-linecap="round" fill="none"/>` +
+  `<path d="M-270-9${oarWave.replace(/ 0/g, ' -9')}" stroke="#e5484d" stroke-width="4" fill="none"/>` +
+  `<path d="M268-6Q288-60 318-80M274-8Q308-50 338-56" stroke="#e5484d" stroke-width="5" stroke-linecap="round" fill="none"/>` +
+  `<circle cx="276" cy="0" r="4" fill="#1a2630"/>`
+
+const dumbo =
+  `<g class="flapX"><ellipse cx="-40" cy="-34" rx="20" ry="12" fill="#f0a3b5"/><ellipse cx="40" cy="-34" rx="20" ry="12" fill="#f0a3b5"/></g>` +
+  `<path d="M-40-10C-40-74 40-74 40-10L46 30Q30 20 18 34Q8 22 0 36Q-8 22-18 34Q-30 20-46 30Z" fill="#f6b8c6"/>` +
+  `<path d="M-40-10C-40-74 40-74 40-10L46 30Q30 20 18 34Q8 22 0 36Q-8 22-18 34Q-30 20-46 30Z" fill="url(#shade)"/>` +
+  `<circle cx="-14" cy="-26" r="6" fill="#2a1a20"/><circle cx="14" cy="-26" r="6" fill="#2a1a20"/>`
+
+const mermaid =
+  `<path d="M-190 20L-244-12L-232 24L-252 52Z" fill="#5fe0c8"/>` +
+  `<path d="M0 0C-40 10-90 6-130 30C-150 42-170 30-190 20L-196 4L-170 4C-150-4-120 0-90-6C-60-12-30-14 0-10Z" fill="#2bb5a0"/>` +
+  `<path d="M0 0C-40 10-90 6-130 30C-150 42-170 30-190 20L-196 4L-170 4C-150-4-120 0-90-6C-60-12-30-14 0-10Z" fill="url(#shade)"/>` +
+  `<path d="M-2-11C14-16 30-14 42-18L48-4C34 0 16 4-2 0Z" fill="#f2c7a5"/><path d="M30-8L58 10" stroke="#f2c7a5" stroke-width="6" stroke-linecap="round"/>` +
+  `<path d="M58-30C34-40 6-34-20-20C8-26 30-18 48-8Z" fill="#d94f70"/><circle cx="56" cy="-20" r="11" fill="#f2c7a5"/>` +
+  `<path d="M60-31C48-38 40-30 44-20" stroke="#d94f70" stroke-width="6" fill="none"/>`
+
+const megalodon = shark.replace(/#6b8193/g, '#4a5a66').replace(/#5f7385/g, '#3e4c57').replace(/#c8d6df/g, '#9aa8b2') +
+  `<path d="M96 6l5 7l5-7l5 7l5-7" stroke="#f4f4f4" stroke-width="2" fill="none"/><path d="M-40-8l30 6M-30 4l26-2" stroke="#2e3a43" stroke-width="2"/>`
+
+// A tentacle rising from the floor at x, swaying from its base, with suckers.
+const tentacle = (x: number, h: number, dir: number, d: number) => {
+  const path = `M${x} 1010C${x + dir * 20} ${1000 - h * 0.4} ${x - dir * 70} ${1000 - h * 0.7} ${x + dir * 30} ${1000 - h}q${dir * 50}-34 ${dir * 14}-70`
+  const suckers = [0.25, 0.4, 0.55, 0.7]
+    .map(t => `<circle cx="${(x + dir * (20 - 60 * t)).toFixed(0)}" cy="${(1000 - h * t).toFixed(0)}" r="${(9 - t * 6).toFixed(1)}" fill="#e9b3a8" opacity=".7"/>`)
+    .join('')
+  return `<g class="sway" style="animation-duration:${7 + d}s;animation-delay:-${d}s"><path d="${path}" stroke="#4a1622" stroke-width="44" stroke-linecap="round" fill="none"/><path d="${path}" stroke="#7d2a3a" stroke-width="28" stroke-linecap="round" fill="none"/>${suckers}</g>`
+}
+const kraken =
+  tentacle(300, 640, 1, 0) + tentacle(430, 520, -1, 1.5) + tentacle(1250, 600, -1, 0.8) + tentacle(1130, 460, 1, 2.2) +
+  `<g filter="url(#glowF)" class="glow"><ellipse cx="380" cy="990" rx="34" ry="20" fill="#ffd34d"/><ellipse cx="380" cy="990" rx="8" ry="18" fill="#2a1500"/></g>`
+
+const atlantis =
+  `<path d="M-160 0H200V-20H-160Z" fill="#4e5d66"/>` +
+  [-130, -60, 10].map(x => `<rect x="${x}" y="-170" width="26" height="150" fill="#6b7c85"/><rect x="${x - 6}" y="-182" width="38" height="14" fill="#7d8f98"/>`).join('') +
+  `<rect x="80" y="-90" width="26" height="70" fill="#6b7c85"/><path d="M76-90L110-100L106-86Z" fill="#7d8f98"/>` +
+  `<path d="M-136-182Q-47-250 42-182" stroke="#7d8f98" stroke-width="12" fill="none"/>` +
+  `<g filter="url(#glowF)">${[-118, -48, 22].map((x, i) => `<path class="chase" style="animation-delay:-${i}s" d="M${x}-120l6-12l6 12l-6 12Z" fill="#7ff6ff" opacity=".3"/>`).join('')}` +
+  `<circle class="glow" cx="-47" cy="-215" r="10" fill="#9ff3ff"/></g>`
+
+const ghost =
+  `<g filter="url(#bMid)" class="glow"><path d="M0-120C40-120 60-80 60-30C60 20 70 60 90 100C60 90 40 110 20 96C0 120-20 96-40 110C-50 80-70 70-80 90C-70 40-60 0-60-30C-60-80-40-120 0-120Z" fill="#dff6ff" opacity=".4"/></g>` +
+  `<g filter="url(#glowF)"><ellipse cx="-18" cy="-60" rx="8" ry="12" fill="#9ff3ff"/><ellipse cx="18" cy="-60" rx="8" ry="12" fill="#9ff3ff"/></g>`
+
+const plankton =
+  `<g filter="url(#glowF)">` +
+  scatter(60, 71)
+    .map(([x, y, r]) => `<circle class="chase" style="animation-delay:-${(r * 3).toFixed(1)}s;animation-duration:${(3 + r * 3).toFixed(1)}s" cx="${x.toFixed(0)}" cy="${(y * 0.9).toFixed(0)}" r="${(1.5 + r * 1.5).toFixed(1)}" fill="#7ff6ff" opacity=".25"/>`)
+    .join('') +
+  `</g>`
+
+const moonHalo = `<g filter="url(#bFar)"><circle cx="420" cy="-60" r="190" fill="#dfe9ff" opacity=".4"/></g>`
+
+const parade = ['#ff6b6b', '#ffd93d', '#6bff95', '#4dd2ff', '#b36bff', '#ff6bd6', '#ff9f43', '#7ff6ff']
+  .map((c, i) => g(-i * 80, Math.sin(i) * 26, 0.7, `<g class="porpoise" style="animation-duration:3s;animation-delay:-${(i * 0.4).toFixed(1)}s"><g filter="url(#glowF)">${fish(c)}</g></g>`))
+  .join('')
+
+const yellowtail = fish('#a7b6bd') + `<path d="M-26 0H26" stroke="#f2c94c" stroke-width="3"/>`
+
+const xmasCoral =
+  `<path d="M0 0L-60 0L-20-50L-48-50L-12-100L-34-100L0-160L34-100L12-100L48-50L20-50L60 0Z" fill="#2e7d4f"/>` +
+  `<path d="M0 0L-60 0L-20-50L-48-50L-12-100L-34-100L0-160L34-100L12-100L48-50L20-50L60 0Z" fill="url(#shade)"/>` +
+  `<g filter="url(#glowF)">${[[-30, -20, '#ff5252'], [20, -40, '#ffd34d'], [-14, -70, '#4dd2ff'], [16, -96, '#ff6bd6'], [-6, -124, '#6bff95'], [36, -10, '#4dd2ff']]
+    .map(([x, y, c], i) => `<circle class="chase" style="animation-delay:-${(i * 0.5).toFixed(1)}s" cx="${x}" cy="${y}" r="5" fill="${c}" opacity=".3"/>`)
+    .join('')}<path d="M0-178L5-166L18-166L8-158L12-146L0-153L-12-146L-8-158L-18-166L-5-166Z" fill="#ffd34d"/></g>`
 
 // Pearl clam: closed most hours; open, a pearl glows inside.
 const clam = (open: boolean) =>
@@ -449,10 +622,11 @@ const chest = (open: boolean) =>
 // Coral spawning: after dark, pink eggs drift up from the reef.
 const spawning =
   `<g filter="url(#glowF)">` +
-  scatter(28, 53)
+  scatter(44, 53)
     .map(([x, y, r]) => {
-      const base = [140, 560, 1180][Math.floor(r * 3)] ?? 560
-      return `<circle class="rise" style="animation-delay:-${(y / 1000 * 24).toFixed(1)}s" cx="${(base - 60 + (x / 1600) * 120).toFixed(0)}" cy="${(900 - (y / 1000) * 80).toFixed(0)}" r="${(2 + r * 2).toFixed(1)}" fill="#ffb3d1" opacity=".5"/>`
+      // From the reef at the two edges people can see: beside the sidebar and beside the gauge.
+      const base = r < 0.5 ? 380 : 1240
+      return `<circle class="rise" style="animation-delay:-${(y / 1000 * 24).toFixed(1)}s" cx="${(base - 90 + (x / 1600) * 180).toFixed(0)}" cy="${(930 - (y / 1000) * 60).toFixed(0)}" r="${(3 + r * 3).toFixed(1)}" fill="#ffc2dc" opacity=".7"/>`
     })
     .join('') +
   `</g>`
@@ -461,6 +635,17 @@ const spawning =
 const flag =
   `<path d="M0 0V-90" stroke="#cfd8dc" stroke-width="4"/><g class="sway"><path d="M0-90H54L44-76L54-62H0Z" fill="#ff5252"/></g>` +
   `<text x="0" y="18" font-size="13" fill="#e3f2fd" text-anchor="middle">챌린저 해연</text>`
+
+// A minute of bubbles pouring up both visible edges when the 5-hour tank refills.
+const refillBurst =
+  `<g>` +
+  scatter(30, 89)
+    .map(([x, y, r]) => {
+      const base = r < 0.5 ? 380 : 1240
+      return `<circle class="rise" style="animation-duration:${(5 + r * 4).toFixed(1)}s;animation-delay:-${((y / 1000) * 8).toFixed(1)}s" cx="${(base - 80 + (x / 1600) * 160).toFixed(0)}" cy="${(980 - (y / 1000) * 40).toFixed(0)}" r="${(4 + r * 7).toFixed(1)}" fill="none" stroke="#e6fbff" stroke-width="2" opacity=".8"/>`
+    })
+    .join('') +
+  `</g>`
 
 // The burst of bubbles that streams past during a transition; hidden at rest (opacity 0).
 const rush = (dir: 'up' | 'down') =>
@@ -549,10 +734,50 @@ const rock = (x: number, w: number, h: number, fill: string) =>
   `<path d="M${x - w} 1000C${x - w} ${1000 - h * 0.7} ${x - w * 0.5} ${1000 - h} ${x} ${1000 - h}C${x + w * 0.6} ${1000 - h} ${x + w} ${1000 - h * 0.6} ${x + w} 1000Z" fill="${fill}"/>` +
   `<path d="M${x - w * 0.6} ${1000 - h * 0.8}Q${x} ${1000 - h * 1.02} ${x + w * 0.5} ${1000 - h * 0.85}" stroke="#ffffff" stroke-opacity=".12" stroke-width="3" fill="none"/>`
 
-// One clump at the left edge; the right edge is the same clump mirrored.
+// Twilight: sea fans and sponges, filter feeders that need no light.
+const seaFan = (x: number, h: number, c: string, d: number) =>
+  `<g transform="translate(${x.toFixed(0)} 1000)"><g class="sway" style="animation-duration:10s;animation-delay:-${d.toFixed(1)}s">` +
+  `<ellipse cy="${(-h * 0.6).toFixed(0)}" rx="${(h * 0.42).toFixed(0)}" ry="${(h * 0.4).toFixed(0)}" fill="${c}" opacity=".22"/>` +
+  [-60, -40, -20, 0, 20, 40, 60]
+    .map(a => {
+      const r = (a * Math.PI) / 180
+      const ex = Math.sin(r) * h * 0.45
+      const ey = -h * 0.2 - Math.cos(r) * h * 0.8
+      return `<path d="M0 ${(-h * 0.2).toFixed(0)}L${ex.toFixed(0)} ${ey.toFixed(0)}M${(ex * 0.55).toFixed(0)} ${(ey * 0.62).toFixed(0)}L${(ex * 0.8 + 14).toFixed(0)} ${(ey * 0.7).toFixed(0)}" stroke="${c}" stroke-width="4" stroke-linecap="round"/>`
+    })
+    .join('') +
+  `<path d="M0 0V${(-h * 0.2).toFixed(0)}" stroke="${c}" stroke-width="8"/></g></g>`
+const sponge = (x: number, h: number, c: string) =>
+  `<path d="M${x - 16} 1000V${1000 - h}Q${x} ${1000 - h - 10} ${x + 16} ${1000 - h}V1000Z" fill="${c}"/><path d="M${x - 16} 1000V${1000 - h}Q${x} ${1000 - h - 10} ${x + 16} ${1000 - h}V1000Z" fill="url(#shade)"/>` +
+  `<ellipse cx="${x}" cy="${1000 - h}" rx="13" ry="4" fill="#1a1010" opacity=".7"/>`
+// Midnight: pale cold-water coral and glowing sea pens.
+const coldCoral = (x: number, s: number) =>
+  `<g transform="translate(${x} 1000) scale(${s})" opacity=".8"><path d="M0 0V-60M0-30L-30-70M-30-70L-40-100M-30-70L-14-104M0-60L24-96M24-96L16-124M24-96L44-118M0-45L36-60" stroke="#d9d2c3" stroke-width="7" stroke-linecap="round" fill="none"/></g>`
+const seaPen = (x: number, h: number, d: number) =>
+  `<g transform="translate(${x} 1000)"><g class="sway" style="animation-duration:8s;animation-delay:-${d}s"><g class="glow" filter="url(#glowF)">` +
+  `<path d="M0 0V${-h}" stroke="#7fd8ff" stroke-width="3"/><path d="M0 ${(-h * 0.3).toFixed(0)}Q20 ${(-h * 0.65).toFixed(0)} 0 ${-h}Q-20 ${(-h * 0.65).toFixed(0)} 0 ${(-h * 0.3).toFixed(0)}Z" fill="#7fd8ff" opacity=".55"/></g></g></g>`
+// Abyss: glass sponges, sea lilies on stalks, sea cucumbers on the mud.
+const glassSponge = (x: number, h: number) =>
+  `<g transform="translate(${x} 1000)"><path d="M-14 0Q-26 ${-h * 0.5} -10 ${-h}H10Q26 ${-h * 0.5} 14 0Z" fill="#cfe8f5" opacity=".18" stroke="#e6f6ff" stroke-opacity=".45" stroke-width="2"/>` +
+  [0.25, 0.45, 0.65, 0.85].map(t => `<path d="M${(-16 - 6 * Math.sin(t * 3)).toFixed(0)} ${(-h * t).toFixed(0)}H${(16 + 6 * Math.sin(t * 3)).toFixed(0)}" stroke="#e6f6ff" stroke-opacity=".3" stroke-width="1.5"/>`).join('') + `</g>`
+const seaLily = (x: number, h: number, d: number) =>
+  `<g transform="translate(${x} 1000)"><g class="sway" style="animation-duration:12s;animation-delay:-${d}s"><path d="M0 0Q10 ${-h * 0.5} 0 ${-h}" stroke="#c9b48a" stroke-width="3" fill="none"/>` +
+  [-70, -40, -15, 15, 40, 70].map(a => `<path d="M0 ${-h}q${(Math.sin((a * Math.PI) / 180) * 40).toFixed(0)} -30 ${(Math.sin((a * Math.PI) / 180) * 60).toFixed(0)} -10" stroke="#e8d3a6" stroke-width="3" fill="none"/>`).join('') + `</g></g>`
+const seaCucumber = (x: number) =>
+  `<g transform="translate(${x} 992)"><ellipse rx="26" ry="9" fill="#6b4a4a"/><ellipse rx="26" ry="9" fill="url(#shade)"/>${[-14, -4, 6, 16].map(b => `<circle cx="${b}" cy="-7" r="2.5" fill="#8a6060"/>`).join('')}</g>`
+
+// One clump at the left edge; the right edge is the same clump mirrored. What grows there follows the light:
+// seagrass in the sunlit zone, sea fans and sponges in twilight, cold coral and sea pens at midnight,
+// glass sponges and sea lilies in the abyss, bare rock in the trench.
 function clump(zone: number, seed: number): string {
   const r = scatter(16, seed)
-  if (zone >= 2) return rock(120, 170, 120, 'url(#rockD)') + rock(330, 120, 70, 'url(#rockD)')
+  if (zone === 1)
+    return rock(120, 170, 110, 'url(#rockG)') + seaFan(200, 260, '#a8494f', 0) + seaFan(330, 200, '#c9723c', 2) + sponge(110, 120, '#b7773a') + sponge(150, 90, '#9c5f33') + rock(330, 110, 55, 'url(#rockG)')
+  if (zone === 2)
+    return rock(120, 170, 120, 'url(#rockD)') + coldCoral(200, 1.4) + coldCoral(330, 1) + seaPen(260, 150, 0) + seaPen(380, 110, 3) + rock(330, 120, 60, 'url(#rockD)')
+  if (zone === 3)
+    return rock(120, 170, 110, 'url(#rockD)') + glassSponge(220, 170) + glassSponge(300, 120) + seaLily(380, 200, 1) + seaCucumber(330) + rock(330, 120, 50, 'url(#rockD)')
+  if (zone >= 4) return rock(120, 170, 120, 'url(#rockD)') + rock(330, 120, 70, 'url(#rockD)')
   const back = r.slice(0, 7).map(([x, y], i) => blade(40 + (x / 1600) * 300, 330 + y * 0.25, ((y / 1000) - 0.5) * 120, 14, 'url(#leafD)', i * 0.9)).join('')
   const front = r.slice(7, 13).map(([x, y], i) => blade(20 + (x / 1600) * 260, 260 + y * 0.3, ((x / 1600) - 0.3) * 160, 11, 'url(#leafG)', i * 1.3)).join('')
   const leaves = r.slice(13).map(([x, y], i) => leaf(170 + (x / 1600) * 120, 1000, -35 + (y / 1000) * 70, 1.1 + (y / 1000) * 0.6, i * 1.7)).join('')
@@ -605,7 +830,7 @@ function life(zone: number, pct: number, v: View): string {
     parts.push(g(480, 885, 1, `<g class="turnC"><g transform="rotate(90)"><g class="flapX">${stingray}</g></g></g>`, 'wanderC'))
     // The diver wanders, turning to face the way it swims; its bubbles rise from where it is.
     parts.push(g(300, 420, 1, `<g class="turnA"><g class="bob">${diver}</g></g>${bubbles(20, -30, nb)}`, 'wanderA'))
-    parts.push(g(560, 945, 1, clam(specials.includes('진주조개'))))
+    parts.push(g(420, 940, 1.5, clam(specials.includes('진주조개'))))
   } else if (zone === 1) {
     parts.push(g(700, 250, 0.9, whale, 'swimL', true))
     parts.push(g(500, 560, 1.1, shark, 'swimR'))
@@ -629,7 +854,7 @@ function life(zone: number, pct: number, v: View): string {
     parts.push(`<g class="snowNear">${near}</g><g class="snowNear" style="animation-delay:-14s">${near}</g>`)
     if (zone === 2) {
       seabed('#0b1a2a')
-      parts.push(g(110, 880, 1, wreck), g(470, 905, 0.9, chest(specials.includes('난파선 보물'))))
+      parts.push(g(110, 880, 1, wreck), g(430, 905, 1.4, chest(specials.includes('난파선 보물'))))
       parts.push(g(900, 360, 0.9, squid, 'swimL', true))
       parts.push(g(1250, 300, 1, `<g class="bob" style="animation-delay:-2s">${combJelly}</g>`))
       parts.push(g(420, 300, 0.8, `<g class="bob">${sub(true)}</g>`))
@@ -660,12 +885,43 @@ function life(zone: number, pct: number, v: View): string {
     } else if (name === '산호 산란') {
       parts.push(spawning)
     } else if (name === '챌린저 해연 깃발') {
-      parts.push(g(780, 965, 1, flag))
+      parts.push(g(1230, 950, 1.3, flag))
     } else if (name === '돌고래 무리') {
       const pod = [0, 1, 2].map(i => g(i * 150, (i % 2) * 40, 0.8, `<g class="porpoise" style="animation-delay:-${i * 1.1}s">${dolphin}</g>`)).join('')
       parts.push(`<g transform="translate(450 150)"><g class="swimR" style="animation-duration:45s">${pod}</g></g>`)
     } else if (name === '상어') {
       parts.push(g(640, 600, 1.3, shark, 'swimL', true))
+    } else if (name === '흰수염고래') {
+      parts.push(g(820, 250, 0.95, blueWhale, 'swimL', true))
+    } else if (name === '개복치') {
+      parts.push(g(1240, 340, 0.8, `<g class="bob" style="animation-duration:10s">${sunfish}</g>`))
+    } else if (name === '산갈치') {
+      parts.push(g(700, 470, 0.9, `<g class="porpoise" style="animation-duration:9s">${oarfish}</g>`, 'swimR'))
+    } else if (name === '덤보문어') {
+      parts.push(g(1240, 420, 1, `<g class="bob" style="animation-duration:5s">${dumbo}</g>`))
+    } else if (name === '인어') {
+      parts.push(g(380, 380, 0.9, `<g class="porpoise" style="animation-duration:6s">${mermaid}</g>`, 'wanderA'))
+    } else if (name === '메갈로돈') {
+      parts.push(g(820, 520, 2.4, megalodon, 'swimL', true))
+    } else if (name === '크라켄') {
+      parts.push(kraken)
+    } else if (name === '아틀란티스 유적') {
+      parts.push(g(1210, 960, 1, atlantis), g(490, 960, 0.6, atlantis))
+    } else if (name === '심해 유령') {
+      parts.push(g(380, 420, 1, `<g class="porpoise" style="animation-duration:11s">${ghost}</g>`, 'wanderA'))
+    } else if (name === '야광 플랑크톤') {
+      parts.push(plankton)
+    } else if (name === '보름달') {
+      parts.push(moonHalo)
+    } else if (name === '불금 퍼레이드') {
+      parts.push(`<g transform="translate(600 300)"><g class="swimR" style="animation-duration:40s">${parade}</g></g>`)
+    } else if (name === '해파리 대발생') {
+      parts.push(scatter(8, 83).map(([x, y, r]) => g(300 + (x / 1600) * 1000, 120 + (y / 1000) * 500, 0.5 + r * 0.5, `<g class="bob" style="animation-duration:${(6 + r * 5).toFixed(1)}s">${moonJelly}</g>`)).join(''))
+    } else if (name === '방어 떼') {
+      const school = scatter(16, 97).map(([x, y, r]) => g((x / 1600) * 320, (y / 1000) * 120, 0.8, `<g class="bob" style="animation-duration:${(2 + r * 2).toFixed(1)}s">${yellowtail}</g>`)).join('')
+      parts.push(`<g transform="translate(400 500)"><g class="swimR" style="animation-duration:55s"><g class="shoal">${school}</g></g></g>`)
+    } else if (name === '크리스마스 산호') {
+      parts.push(g(1250, 960, 1.1, xmasCoral))
     } else {
       parts.push(visitorArt(name))
     }
@@ -678,8 +934,13 @@ function life(zone: number, pct: number, v: View): string {
 function guests(v: View): string {
   const shown = v.previewPct ?? v.pct
   const names = visitorsOf(zoneOf(shown), shown, v)
+  const colour = { legend: '#ff9ad5', rare: '#8ff3ff', normal: '#ffe08a' }
+  const label = (n: string) => {
+    const t = tierOf(n)
+    return `<tspan fill="${colour[t]}">${t === 'legend' ? '★' : t === 'rare' ? '◆' : ''}${n}</tspan>`
+  }
   const lines: string[] = []
-  for (let i = 0; i < names.length; i += 2) lines.push(names.slice(i, i + 2).join(', '))
+  for (let i = 0; i < names.length; i += 2) lines.push(names.slice(i, i + 2).map(label).join(', '))
   return lines
     .map(
       (line, i) =>
@@ -722,9 +983,11 @@ function hud(v: View): string {
     `<rect x="200" y="${tankTop}" width="60" height="${tankH}" rx="30" fill="none" stroke="#cfe8ff" stroke-width="3"/>` +
     `<text x="230" y="424" font-size="17" font-weight="bold" fill="#ffffff" stroke="#02101c" stroke-width="3" paint-order="stroke" text-anchor="middle">${o === undefined ? '?' : `${Math.round(o)}%`}</text>` +
     `<text x="230" y="625" font-size="13" fill="#cfe8ff" text-anchor="middle">5시간 한도</text>` +
-    (v.refillMs !== undefined
-      ? `<text x="230" y="645" font-size="12" fill="#cfe8ff" text-anchor="middle">${refillText(v.refillMs)}</text><text x="230" y="663" font-size="12" fill="#cfe8ff" text-anchor="middle">충전</text>`
-      : '')
+    (v.refilled
+      ? `<text x="230" y="652" font-size="14" font-weight="bold" fill="#3ddc97" text-anchor="middle">충전 완료!</text>`
+      : v.refillMs !== undefined
+        ? `<text x="230" y="645" font-size="12" fill="#cfe8ff" text-anchor="middle">${refillText(v.refillMs)}</text><text x="230" y="663" font-size="12" fill="#cfe8ff" text-anchor="middle">충전</text>`
+        : '')
 
   return (
     `<g class="hud"><svg x="1360" y="100" width="240" height="800" viewBox="0 0 300 1000">` +
@@ -752,7 +1015,10 @@ export function sceneSvg(v: View): string {
     `<rect width="1600" height="1000" fill="url(#sea)"/>` +
     (zoneOf(shown) <= 1 ? `<rect width="1600" height="300" fill="url(#topLight)" opacity="${zoneOf(shown) === 0 ? 1 : 0.4}"/>` : '') +
     `<g class="${v.enter === 'up' ? 'enUp' : v.enter === 'down' ? 'enDown' : ''}">${life(zoneOf(shown), shown, v)}</g>` +
+    // Night in the shallow zones (20:00-05:00 Korea time): a moonlit blue over the scene.
+    (zoneOf(shown) <= 1 && isNight(v) ? `<rect width="1600" height="1000" fill="#06123a" opacity="${isFullMoon(v) ? 0.3 : 0.45}"/>` : '') +
     `<rect width="1600" height="1000" fill="url(#vig)"/>` +
+    (v.refilled ? refillBurst : '') +
     (v.enter ? rush(v.enter) : '') +
     // The desktop app frosts its side panels but not the transcript, so the scene veils the
     // middle itself, in the app's mode: light veil for dark text, dark veil for light text.

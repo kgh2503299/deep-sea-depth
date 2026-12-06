@@ -1,6 +1,6 @@
 import type { EngineInterface, Register, SessionRateLimit, Timer } from 'claude-code'
 
-import { PREVIEW_MS, altOf, nextWeek, pickPreview, sceneSvg, viewOf, zoneOf, type Reading, type View, type Week } from './ocean'
+import { PREVIEW_MS, altOf, collectionText, nextWeek, pickPreview, sceneSvg, tierOf, viewOf, visitorsOf, zoneOf, type Reading, type View, type Week } from './ocean'
 
 const NAME = 'deep-sea-depth'
 const ENTER_MS = 2_000 // how long a drawing keeps its transition class
@@ -12,6 +12,10 @@ let preview: { pct: number; until: number } | undefined
 let previewTimer: Timer | undefined
 let enter: { dir: 'up' | 'down'; until: number } | undefined
 let lastDrawn: string | undefined // the scene last drawn, without its transition, to skip needless redraws
+let seen: string[] = [] // every special guest met so far, kept in $.store for the /deep-sea collection
+let lastOxygen: number | undefined
+let refillUntil = 0
+const REFILL_MS = 60_000
 
 const isNum = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x)
 const isStr = (x: unknown): x is string | undefined => x === undefined || typeof x === 'string'
@@ -26,6 +30,34 @@ function storedFive(x: unknown): Reading | undefined {
   return f && isNum(f.pct) && isStr(f.resetsAt) ? { pct: f.pct, resetsAt: f.resetsAt } : undefined
 }
 
+function storedSeen(x: unknown): string[] {
+  return Array.isArray(x) ? x.filter((n): n is string => typeof n === 'string').slice(0, 200) : []
+}
+
+// Records the guests on screen; a first legend or rare guest gets a toast (UI only, never the model).
+async function noteSeen($: EngineInterface, v: View) {
+  const shown = v.previewPct ?? v.pct
+  const fresh = visitorsOf(zoneOf(shown), shown, v).filter(n => !seen.includes(n))
+  if (fresh.length === 0) return
+  seen = [...seen, ...fresh]
+  await $.store.set('seen', seen)
+  for (const n of fresh) {
+    const t = tierOf(n)
+    if (t !== 'normal') $.ui.toast(`${t === 'legend' ? '★ 전설의 손님' : '◆ 희귀 손님'} ${n}을(를) 처음 만났어요! /deep-sea 로 도감을 볼 수 있어요`)
+  }
+}
+
+// A jump of 30+ points in the tank means the 5-hour window reset: play the refill burst for a minute.
+function checkRefill($: EngineInterface, now: number) {
+  const o = viewOf(week, five, now).oxygen
+  if (o !== undefined && lastOxygen !== undefined && o - lastOxygen >= 30) {
+    refillUntil = now + REFILL_MS
+    $.clock.after(REFILL_MS + 500, () => $.ui.invalidate('ui.render'))
+    $.ui.invalidate('ui.render')
+  }
+  lastOxygen = o
+}
+
 function reading(limits: readonly SessionRateLimit[], kind: string): Reading | undefined {
   const l = limits.find(x => x.kind === kind)
   return l && { pct: l.percentUsed, resetsAt: l.resetsAt }
@@ -36,7 +68,7 @@ function viewAt(now: number): View {
   const v = viewOf(week, five, now)
   const p = preview && now < preview.until && preview.pct < v.pct ? preview.pct : undefined
   const dir = enter && now < enter.until ? enter.dir : undefined
-  return { ...v, previewPct: p, enter: dir }
+  return { ...v, previewPct: p, enter: dir, refilled: now < refillUntil }
 }
 
 async function apply($: EngineInterface, limits: readonly SessionRateLimit[]) {
@@ -83,15 +115,24 @@ export const register: Register = on => {
     isDark = undefined
     preview = undefined
     enter = undefined
+    seen = storedSeen(await $.store.get('seen'))
+    lastOxygen = undefined
+    refillUntil = 0
     await apply($, (await $.session.usage()).rateLimits)
     await syncTheme($)
+    checkRefill($, await $.clock.now())
+    await noteSeen($, viewAt(await $.clock.now()))
+    // The collection; its text is for the person alone and goes in no request, so it costs no tokens.
+    await $.command.register({ name: 'deep-sea', description: '심해 배경 도감: 만난 특별 손님과 조건 보기' })
     // Each minute, redraw only if what the scene shows changed (refill text, a reset window):
     // every redraw restarts the motion, so an unchanged scene is left alone.
     $.clock.every(60_000, () => {
       void (async () => {
         const now = await $.clock.now()
+        checkRefill($, now)
         if (sceneSvg({ ...viewAt(now), enter: undefined }) !== lastDrawn) $.ui.invalidate('ui.render')
         await syncTheme($)
+        await noteSeen($, viewAt(now))
       })()
     })
     return next(e)
@@ -101,6 +142,9 @@ export const register: Register = on => {
     if (e.changed.includes('rateLimits')) {
       await apply($, e.rateLimits)
       await syncTheme($)
+      const now = await $.clock.now()
+      checkRefill($, now)
+      await noteSeen($, viewAt(now))
     }
     return next(e)
   })
@@ -120,9 +164,12 @@ export const register: Register = on => {
       enter = { dir, until: now + ENTER_MS }
       previewTimer = $.clock.after(PREVIEW_MS, () => void endPreview($))
       $.ui.invalidate('ui.render')
+      await noteSeen($, viewAt(now))
     }
     return next(e)
   })
+
+  on('command.run', { command: 'deep-sea' }, async () => ({ text: collectionText(seen), isTextDisplayOnly: true as const }))
 
   on('ui.render', { component: 'Backdrop' }, async ($, e, next) => {
     if ((e.surface !== 'desktop' && e.surface !== 'mobile') || e.props.plugin !== NAME) return next(e)

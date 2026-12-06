@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { depthFromPct, nextWeek, pickPreview, sceneSvg, viewOf, visitorOf, visitorsOf, zoneOf } from '../hooks/ocean'
+import { CATALOG, LEGEND_BY_ZONE, RARE_BY_ZONE, collectionText, depthFromPct, moonDayOf, nextWeek, pickPreview, sceneSvg, viewOf, visitorOf, visitorsOf, zoneOf } from '../hooks/ocean'
 
 const WEEK_A = '2026-12-07T00:00:00Z'
 const WEEK_B = '2026-12-14T00:00:00Z'
@@ -60,6 +60,7 @@ test('the backdrop draws on desktop and mobile from a usage reading', async ($, 
     },
   }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('command.register', () => ({ value: { command: 'deep-sea' } }))
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
 
   for (const surface of ['desktop', 'mobile'] as const) {
@@ -114,4 +115,58 @@ test('more special conditions: weekend, night, treasure, trench, pearl', async (
   const v = viewOf(undefined, undefined, Date.parse('2026-12-05T15:00:00Z'))
   expect(v.weekday).toBe(0)
   expect(v.kstHour).toBe(0)
+})
+
+test('rare guests come about 5% of hours, legends about 0.3%', async () => {
+  const hours = Array.from({ length: 40_000 }, (_, i) => 400_000 + i)
+  const share = (zone: number, name: string) => hours.filter(h => visitorsOf(zone, zone * 20 + 1, { hour: h }).includes(name)).length / hours.length
+  for (const [zone, names] of RARE_BY_ZONE.entries()) for (const n of names) {
+    const p = share(zone, n)
+    expect(p > 0.035 && p < 0.065).toBe(true)
+  }
+  for (const [zone, n] of LEGEND_BY_ZONE.entries()) {
+    const p = share(zone, n)
+    expect(p > 0.0012 && p < 0.005).toBe(true)
+  }
+})
+
+test('calendar and moon guests', async () => {
+  const base = { hour: 1, oxygen: 60 }
+  expect(visitorsOf(0, 10, { ...base, kstHour: 22 })).toContain('야광 플랑크톤')
+  expect(visitorsOf(1, 40, { ...base, weekday: 5, kstHour: 19 })).toContain('불금 퍼레이드')
+  expect(visitorsOf(0, 10, { ...base, month: 7 })).toContain('해파리 대발생')
+  expect(visitorsOf(0, 10, { ...base, month: 1 })).toContain('방어 떼')
+  expect(visitorsOf(0, 10, { ...base, month: 12, date: 24 })).toContain('크리스마스 산호')
+  expect(visitorsOf(0, 10, { ...base, month: 12, date: 10 }).includes('크리스마스 산호')).toBe(false)
+  // 2026-12-24 is a full moon; 2026-12-09 a new moon.
+  const full = moonDayOf(Date.UTC(2026, 11, 24, 1))
+  expect(Math.abs(full - 14.77) < 1.5).toBe(true)
+  expect(visitorsOf(0, 10, { ...base, kstHour: 23, moonDay: full })).toContain('보름달')
+  expect(moonDayOf(Date.UTC(2026, 11, 9)) < 1.5 || moonDayOf(Date.UTC(2026, 11, 9)) > 28).toBe(true)
+})
+
+test('the foreground follows the light: plants only in the sunlit zone', async () => {
+  const at = (pct: number) => sceneSvg({ hasData: true, pct, maxPct: pct, oxygen: 60, hour: 7 })
+  expect(at(10).includes('leafG')).toBe(true)
+  expect(at(10).includes('url(#leafG)')).toBe(true)
+  expect(at(45).includes('url(#leafG)')).toBe(false)
+  expect(at(70).includes('url(#leafG)')).toBe(false)
+  expect(at(96).includes('url(#leafG)')).toBe(false)
+})
+
+test('the collection counts who you met and hides who you have not', async () => {
+  const text = collectionText(['인어', '상어'])
+  expect(text).toContain(`2/${CATALOG.length}`)
+  expect(text).toContain('✓ 인어')
+  expect(text).toContain('· ???')
+})
+
+test('the busiest scenes stay under the size limit', async () => {
+  for (let h = 0; h < 3000; h++) {
+    for (const pct of [10, 45, 70, 86, 99.5]) {
+      const v = { hasData: true, pct, maxPct: pct, oxygen: 95, hour: h, kstHour: 22, weekday: 5, month: 12, date: 24, moonDay: 14.7, refilled: true, previewPct: undefined }
+      const n = sceneSvg(v).length
+      if (n >= 131_072) throw new Error(`scene at ${pct}% hour ${h} is ${n} chars`)
+    }
+  }
 })
