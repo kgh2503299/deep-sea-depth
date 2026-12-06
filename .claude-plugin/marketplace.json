@@ -1,0 +1,5 @@
+{
+  "name": "deep-sea-depth",
+  "owner": { "name": "kgh2503299" },
+  "plugins": [{ "name": "deep-sea-depth", "source": "./" }]
+}
