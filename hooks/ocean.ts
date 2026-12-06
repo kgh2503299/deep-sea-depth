@@ -41,12 +41,12 @@ export const ZONE_PCT = [0, 35, 60, 80, 92, 100]
 export const ZONES = ['햇빛층', '박명층', '자정층', '심해층', '초심해층']
 // Water colours [top, bottom] at each zone bound in ZONE_PCT.
 const WATER: [string, string][] = [
-  ['#5fd3e6', '#1588c0'],
-  ['#1d86c0', '#0b4a7e'],
-  ['#0c3f6e', '#062448'],
-  ['#061c38', '#030e20'],
-  ['#030c1a', '#01050c'],
-  ['#01060e', '#000000'],
+  ['#3f9fae', '#0f5662'],
+  ['#16607a', '#0a3448'],
+  ['#0b3a5c', '#05203c'],
+  ['#061a33', '#030d1e'],
+  ['#030b18', '#01050b'],
+  ['#01060d', '#000000'],
 ]
 
 const HOUR = 3_600_000
@@ -152,12 +152,15 @@ const g = (x: number, y: number, s: number, body: string, cls = '', flip = false
   `<g transform="translate(${x} ${y})"><g class="${cls}"><g transform="scale(${flip ? -s : s} ${s})">${body}</g></g></g>`
 
 const fish = (c: string) =>
-  `<ellipse rx="30" ry="13" fill="${c}"/><path d="M-26 0L-46-13L-46 13Z" fill="${c}"/><circle cx="17" cy="-3" r="2.6" fill="#012"/>`
+  `<path d="M-26 0L-46-13L-46 13Z" fill="${c}" opacity=".85"/><path d="M-8-11Q4-24 16-10" fill="${c}" opacity=".75"/>` +
+  `<ellipse rx="30" ry="13" fill="${c}"/><ellipse rx="30" ry="13" fill="url(#shade)"/>` +
+  `<path d="M8-10Q12 0 8 10" stroke="#000000" stroke-opacity=".18" stroke-width="2" fill="none"/>` +
+  `<circle cx="17" cy="-3" r="2.6" fill="#012"/><circle cx="17.8" cy="-3.8" r=".9" fill="#ffffff"/>`
 
 const turtle =
   `<ellipse cx="62" rx="13" ry="10" fill="#79b57d"/><ellipse cx="20" cy="-30" rx="26" ry="9" fill="#79b57d" transform="rotate(-25 20 -30)"/>` +
   `<ellipse cx="20" cy="30" rx="26" ry="9" fill="#79b57d" transform="rotate(25 20 30)"/><ellipse cx="-40" cy="-18" rx="14" ry="6" fill="#79b57d"/>` +
-  `<ellipse cx="-40" cy="18" rx="14" ry="6" fill="#79b57d"/><ellipse rx="52" ry="32" fill="#3f7a4c"/>` +
+  `<ellipse cx="-40" cy="18" rx="14" ry="6" fill="#79b57d"/><ellipse rx="52" ry="32" fill="#3f7a4c"/><ellipse rx="52" ry="32" fill="url(#shade)"/>` +
   `<path d="M-30 0H30M-15-24L-15 24M15-24L15 24" stroke="#2c5a37" stroke-width="3"/><circle cx="68" cy="-3" r="2.4" fill="#012"/>`
 
 const diver =
@@ -169,13 +172,13 @@ const diver =
 
 const shark =
   `<path d="M-112 0L-162-46L-142 0L-162 40Z" fill="#5f7385"/><path d="M-10-26L12-72L32-28Z" fill="#5f7385"/>` +
-  `<path d="M-120 0C-80-30 40-34 110-6L132 0L110 8C40 26-80 22-120 0Z" fill="#6b8193"/>` +
+  `<path d="M-120 0C-80-30 40-34 110-6L132 0L110 8C40 26-80 22-120 0Z" fill="#6b8193"/><path d="M-120 0C-80-30 40-34 110-6L132 0L110 8C40 26-80 22-120 0Z" fill="url(#shade)"/>` +
   `<path d="M-90 8C-30 22 50 22 108 6C50 14-30 14-90 8Z" fill="#c8d6df"/><path d="M10 14L-6 52L34 16Z" fill="#5f7385"/>` +
   `<path d="M70-6v12M78-7v12M86-7v11" stroke="#46586a" stroke-width="2"/><circle cx="96" cy="-6" r="3" fill="#0b1520"/>`
 
 const whale =
   `<path d="M-290 0L-380-62L-352 0L-380 60Z" fill="#284766"/>` +
-  `<path d="M-300 0C-240-90 120-112 280-22C304 0 292 32 252 42C100 82-200 72-300 0Z" fill="#2f5277"/>` +
+  `<path d="M-300 0C-240-90 120-112 280-22C304 0 292 32 252 42C100 82-200 72-300 0Z" fill="#2f5277"/><path d="M-300 0C-240-90 120-112 280-22C304 0 292 32 252 42C100 82-200 72-300 0Z" fill="url(#shade)"/>` +
   `<path d="M-200 30C-60 70 120 66 250 40" stroke="#9fb9d1" stroke-width="3" fill="none" opacity=".5"/>` +
   `<path d="M-180 42C-60 74 110 70 230 50" stroke="#9fb9d1" stroke-width="3" fill="none" opacity=".4"/>` +
   `<path d="M60 40L0 112L104 52Z" fill="#284766"/><circle cx="200" cy="10" r="5" fill="#0b1520"/>`
@@ -183,7 +186,7 @@ const whale =
 const sub = (lit: boolean) =>
   (lit ? `<path d="M140-10L560-130L560 130L140 10Z" fill="#fff6c2" opacity=".14"/>` : '') +
   `<ellipse cx="-152" rx="10" ry="30" fill="#7b6a2a"/><rect x="-146" y="-6" width="12" height="12" fill="#7b6a2a"/>` +
-  `<rect x="-140" y="-40" width="280" height="80" rx="40" fill="#f2c230"/><rect x="-30" y="-82" width="72" height="46" rx="10" fill="#e0ae1c"/>` +
+  `<rect x="-140" y="-40" width="280" height="80" rx="40" fill="url(#hullG)"/><rect x="-30" y="-82" width="72" height="46" rx="10" fill="#e0ae1c"/>` +
   `<path d="M20-82V-104H40" stroke="#9c8a3c" stroke-width="5" fill="none"/>` +
   [-70, -10, 50].map(x => `<circle cx="${x}" r="13" fill="${lit ? '#fff2a8' : '#bfe9ff'}" stroke="#a37c12" stroke-width="4"/>`).join('') +
   `<circle cx="138" r="7" fill="#fff6c2"/>`
@@ -198,12 +201,12 @@ const squid =
   [-30, -16, -4, 8, 20, 32].map(
     (y, i) => `<path d="M0 ${y / 3}Q-80 ${y + (i % 2 ? 30 : -30)} -${150 + i * 14} ${y * 1.6}" stroke="#a5484a" stroke-width="${i < 2 ? 5 : 7}" fill="none" stroke-linecap="round"/>`,
   ).join('') +
-  `<path d="M0 0C40-26 130-24 200 0C130 24 40 26 0 0Z" fill="#b8575a"/><path d="M200 0L236-26L232 26Z" fill="#b8575a"/>` +
+  `<path d="M0 0C40-26 130-24 200 0C130 24 40 26 0 0Z" fill="#b8575a"/><path d="M0 0C40-26 130-24 200 0C130 24 40 26 0 0Z" fill="url(#shade)"/><path d="M200 0L236-26L232 26Z" fill="#b8575a"/>` +
   `<circle cx="22" cy="-6" r="9" fill="#f6e7b0"/><circle cx="24" cy="-6" r="4" fill="#111"/>`
 
 const angler =
   `<path d="M40-40Q90-110 130-60" stroke="#3a2f26" stroke-width="4" fill="none"/>` +
-  `<g class="glow"><circle cx="132" cy="-58" r="22" fill="#7ff6ff" opacity=".25"/><circle cx="132" cy="-58" r="9" fill="#cffcff"/></g>` +
+  `<g class="glow" filter="url(#glowF)"><circle cx="132" cy="-58" r="22" fill="#7ff6ff" opacity=".25"/><circle cx="132" cy="-58" r="9" fill="#cffcff"/></g>` +
   `<path d="M-90 0L-140-34L-128 0L-140 34Z" fill="#2a211b"/>` +
   `<path d="M-100 0C-90-60 40-74 90-20L60 6L96 30C40 70-90 56-100 0Z" fill="#33281f"/>` +
   `<path d="M60 6L96 30L90-20Z" fill="#100b08"/>` +
@@ -211,9 +214,9 @@ const angler =
   `<circle cx="40" cy="-24" r="6" fill="#d9f7ff"/>`
 
 const jelly = (c: string) =>
-  `<g class="glow">` +
+  `<g class="glow" filter="url(#glowF)">` +
   [-28, -12, 4, 20].map(x => `<path d="M${x} 0q10 30 0 60t0 60" stroke="${c}" stroke-width="3" fill="none" opacity=".6"/>`).join('') +
-  `<path d="M-46 0C-46-60 46-60 46 0Q23 10 0 0Q-23 10-46 0Z" fill="${c}" opacity=".55"/></g>`
+  `<path d="M-46 0C-46-60 46-60 46 0Q23 10 0 0Q-23 10-46 0Z" fill="${c}" opacity=".55"/><path d="M-46 0C-46-60 46-60 46 0Q23 10 0 0Q-23 10-46 0Z" fill="url(#shade)"/></g>`
 
 const snailfish =
   `<path d="M0 0C24-20 64-16 76 0C64 12 24 18 0 0Z" fill="#f2c4cf" opacity=".85"/>` +
@@ -239,13 +242,13 @@ const CAUSTICS_DEFS =
   `<pattern id="cau" width="180" height="120" patternUnits="userSpaceOnUse">` +
   `<path d="M0 60Q45 22 90 60T180 60M0 0Q45 38 90 0T180 0M0 120Q45 82 90 120T180 120M45 0Q22 30 45 60T45 120M135 0Q158 30 135 60T135 120" stroke="#ffffff" stroke-width="3" fill="none"/></pattern>`
 const caustics =
-  `<rect class="cauA" x="-200" y="-200" width="2000" height="1400" fill="url(#cau)" opacity=".1"/>` +
-  `<g transform="scale(1.35) rotate(8)"><rect class="cauB" x="-300" y="-300" width="2000" height="1400" fill="url(#cau)" opacity=".08"/></g>`
+  `<g mask="url(#rayM)"><rect class="cauA" x="-200" y="-200" width="2000" height="1400" fill="url(#cau)" opacity=".055"/>` +
+  `<g transform="scale(1.35) rotate(8)"><rect class="cauB" x="-300" y="-300" width="2000" height="1400" fill="url(#cau)" opacity=".045"/></g></g>`
 
 // Lanternfish: counter-illumination, a row of belly lights that hides the silhouette from below (NOAA).
 const lantern =
   `<ellipse rx="22" ry="8" fill="#1f3550"/><path d="M-18 0L-32-9L-32 9Z" fill="#1f3550"/>` +
-  [-11, -4, 3, 10].map(x => `<circle cx="${x}" cy="6" r="1.8" fill="#8ff7ff"/>`).join('') +
+  `<g filter="url(#glowF)">${[-11, -4, 3, 10].map(x => `<circle cx="${x}" cy="6" r="1.8" fill="#8ff7ff"/>`).join('')}</g>` +
   `<circle cx="14" cy="-2" r="2.2" fill="#cdefff"/>`
 
 // Comb jelly: rows of beating cilia scatter light into moving rainbow bands, not bioluminescence (NOAA).
@@ -261,7 +264,7 @@ const combJelly =
 // Black smoker with tube worms: mineral-black plume over a hot chimney (WHOI, NOAA vent fact sheet).
 const vent =
   `<circle cx="0" cy="-160" r="60" fill="#ff7a2e" opacity=".12"/>` +
-  [0, 1, 2, 3].map(i => `<circle class="smoke" style="animation-delay:-${i * 2}s" cx="0" cy="-190" r="24" fill="#3a332c" opacity=".45"/>`).join('') +
+  `<g filter="url(#bFar)">${[0, 1, 2, 3].map(i => `<circle class="smoke" style="animation-delay:-${i * 2}s" cx="0" cy="-190" r="24" fill="#3a332c" opacity=".45"/>`).join('')}</g>` +
   `<path d="M-42 0L-22-150L22-150L42 0Z" fill="#1b1612"/><path d="M-22-150L-14-188L14-188L22-150Z" fill="#2a221b"/>` +
   `<path d="M-30-60L30-70M-26-110L24-118" stroke="#3a2e24" stroke-width="4"/>` +
   [-95, -78, -62, 62, 78, 96]
@@ -274,15 +277,17 @@ const vent =
     .join('')
 
 // Atolla jellyfish: a "burglar alarm" of lights chasing round its rim (Widder's e-jelly lure, NOAA).
-const atolla =
+const atollaBody =
   `<ellipse rx="40" ry="15" fill="#5a0f1c" opacity=".9"/><ellipse cy="-6" rx="22" ry="10" fill="#7a1a2a"/>` +
   Array.from({ length: 12 }, (_, i) => {
     const a = (i * 30 * Math.PI) / 180
     return `<circle class="chase" style="animation-delay:-${(i * 0.25).toFixed(2)}s" cx="${(Math.cos(a) * 54).toFixed(1)}" cy="${(Math.sin(a) * 20).toFixed(1)}" r="3.5" fill="#7fd8ff" opacity=".3"/>`
   }).join('')
 
+const atolla = `<g filter="url(#glowF)">${atollaBody}</g>`
+
 // Siphonophore: a long colonial chain whose lights ripple along it.
-const siphon =
+const siphonBody =
   `<path d="M0 0${Array.from({ length: 22 }, (_, i) => `L${i * 26} ${(Math.sin(i / 3) * 18).toFixed(1)}`).join('')}" stroke="#9ff3ff" stroke-opacity=".25" stroke-width="2" fill="none"/>` +
   Array.from(
     { length: 22 },
@@ -290,10 +295,12 @@ const siphon =
       `<circle class="chase" style="animation-delay:-${(i * 0.14).toFixed(2)}s" cx="${i * 26}" cy="${(Math.sin(i / 3) * 18).toFixed(1)}" r="${i === 0 ? 7 : 4}" fill="#9ff3ff" opacity=".3"/>`,
   ).join('')
 
+const siphon = `<g filter="url(#glowF)">${siphonBody}</g>`
+
 // ---------- familiar shallow-water animals ----------
 
 const clownfish =
-  `<ellipse rx="18" ry="10" fill="#ff7b1c"/><path d="M-15 0L-27-9L-27 9Z" fill="#ff7b1c"/>` +
+  `<ellipse rx="18" ry="10" fill="#ff7b1c"/><ellipse rx="18" ry="10" fill="url(#shade)"/><path d="M-15 0L-27-9L-27 9Z" fill="#ff7b1c"/>` +
   `<path d="M6-9V9M-6-9V9" stroke="#ffffff" stroke-width="4"/><circle cx="12" cy="-2" r="2" fill="#111"/>`
 
 const anemone =
@@ -335,17 +342,17 @@ const stingray =
 
 const dolphin =
   `<path d="M-80 0L-108-22L-100 0L-108 22Z" fill="#6f8fa8"/><path d="M-10-24L6-50L18-24Z" fill="#6f8fa8"/>` +
-  `<path d="M-90 0C-60-28 30-34 70-12L100-6L72 4C30 22-60 20-90 0Z" fill="#7d9db6"/>` +
+  `<path d="M-90 0C-60-28 30-34 70-12L100-6L72 4C30 22-60 20-90 0Z" fill="#7d9db6"/><path d="M-90 0C-60-28 30-34 70-12L100-6L72 4C30 22-60 20-90 0Z" fill="url(#shade)"/>` +
   `<path d="M-70 8C-20 22 40 18 72 4" stroke="#dbe7f0" stroke-width="6" fill="none"/><circle cx="58" cy="-10" r="3" fill="#0b1520"/>`
 
 const manta =
-  `<g class="flap"><path d="M0-30C-40-30-120-10-150 20C-100 10-50 20 0 30C50 20 100 10 150 20C120-10 40-30 0-30Z" fill="#2c3e50"/>` +
+  `<g class="flap"><path d="M0-30C-40-30-120-10-150 20C-100 10-50 20 0 30C50 20 100 10 150 20C120-10 40-30 0-30Z" fill="#2c3e50"/><path d="M0-30C-40-30-120-10-150 20C-100 10-50 20 0 30C50 20 100 10 150 20C120-10 40-30 0-30Z" fill="url(#shade)"/>` +
   `<path d="M-60 12C-20 26 20 26 60 12" stroke="#ecf0f1" stroke-width="5" fill="none" opacity=".6"/></g>` +
   `<path d="M-22-26L-30-50M22-26L30-50" stroke="#2c3e50" stroke-width="8" stroke-linecap="round"/><path d="M0 30L-6 110" stroke="#2c3e50" stroke-width="4"/>`
 
 const whaleShark =
   `<path d="M-250 0L-320-70L-300 0L-330 60Z" fill="#3d5468"/><path d="M-20-44L10-100L40-44Z" fill="#3d5468"/>` +
-  `<path d="M-260 0C-200-70 140-80 250-20L260 10C140 50-200 50-260 0Z" fill="#47637a"/>` +
+  `<path d="M-260 0C-200-70 140-80 250-20L260 10C140 50-200 50-260 0Z" fill="#47637a"/><path d="M-260 0C-200-70 140-80 250-20L260 10C140 50-200 50-260 0Z" fill="url(#shade)"/>` +
   scatter(26, 5)
     .map(([x, y]) => `<circle cx="${((x / 1600) * 420 - 200).toFixed(0)}" cy="${((y / 1000) * 60 - 34).toFixed(0)}" r="4" fill="#e8f1f7" opacity=".8"/>`)
     .join('') +
@@ -353,7 +360,7 @@ const whaleShark =
 
 const humpback =
   `<path d="M-300 0L-390-60L-360 0L-390 60Z" fill="#26323d"/><path d="M40 30L-90 150L60 50Z" fill="#26323d"/>` +
-  `<path d="M-300 0C-240-80 120-100 290-20C306 0 296 30 256 40C100 80-200 70-300 0Z" fill="#2f3e4b"/>` +
+  `<path d="M-300 0C-240-80 120-100 290-20C306 0 296 30 256 40C100 80-200 70-300 0Z" fill="#2f3e4b"/><path d="M-300 0C-240-80 120-100 290-20C306 0 296 30 256 40C100 80-200 70-300 0Z" fill="url(#shade)"/>` +
   `<path d="M-180 40C-40 74 120 70 250 44" stroke="#c9d4dc" stroke-width="4" fill="none" opacity=".5"/>` +
   [180, 210, 240].map(x => `<circle cx="${x}" cy="-22" r="5" fill="#3e5263"/>`).join('') +
   `<circle cx="200" cy="10" r="5" fill="#0b1520"/>`
@@ -432,7 +439,7 @@ const CSS =
   `.bob{animation:bob 7s ease-in-out infinite}@keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-16px)}}` +
   `.bub{animation:bub 5.5s ease-in infinite}@keyframes bub{from{transform:translateY(0);opacity:.85}to{transform:translateY(-240px);opacity:0}}` +
   `.snow{animation:snow 40s linear infinite}@keyframes snow{from{transform:translateY(-1000px)}to{transform:translateY(1000px)}}` +
-  `.ray{animation:ray 10s ease-in-out infinite}@keyframes ray{0%,100%{opacity:.16}50%{opacity:.3}}` +
+  `.ray{animation:ray 10s ease-in-out infinite}@keyframes ray{0%,100%{opacity:.18}50%{opacity:.38}}` +
   `.glow{animation:glow 5s ease-in-out infinite}@keyframes glow{0%,100%{opacity:.55}50%{opacity:1}}` +
   `text{font-family:sans-serif}` +
   `.veil{fill:url(#veilL)}@media (prefers-color-scheme:dark){.veil{fill:url(#veilD)}}` +
@@ -446,6 +453,54 @@ const CSS =
   `@media (max-aspect-ratio:3/4){.hud{transform:translateX(-525px) scale(.65)}}` +
   `@media (max-aspect-ratio:11/20){.hud{transform:translateX(-580px) scale(.55)}}`
 
+// ---------- foreground frame: plants and rocks at both edges, in front of everything ----------
+
+const DEFS =
+  `<linearGradient id="shade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity=".38"/><stop offset=".42" stop-color="#ffffff" stop-opacity="0"/><stop offset=".62" stop-color="#000000" stop-opacity="0"/><stop offset="1" stop-color="#000000" stop-opacity=".4"/></linearGradient>` +
+  `<linearGradient id="rayG" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ffffff" stop-opacity="0"/><stop offset=".5" stop-color="#ffffff"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></linearGradient>` +
+  `<linearGradient id="rayFade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset=".85" stop-color="#000000"/></linearGradient>` +
+  `<mask id="rayM"><rect width="1600" height="1000" fill="url(#rayFade)"/></mask>` +
+  `<filter id="bFar" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="7"/></filter>` +
+  `<filter id="bMid" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="2.5"/></filter>` +
+  `<filter id="glowF" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="6" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>` +
+  `<radialGradient id="vig" cx=".5" cy=".45" r=".8"><stop offset=".5" stop-color="#000000" stop-opacity="0"/><stop offset="1" stop-color="#000000" stop-opacity=".62"/></radialGradient>` +
+  `<linearGradient id="topLight" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e8fbff" stop-opacity=".45"/><stop offset="1" stop-color="#e8fbff" stop-opacity="0"/></linearGradient>` +
+  `<linearGradient id="leafG" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#1d4a24"/><stop offset=".6" stop-color="#3f8a3a"/><stop offset="1" stop-color="#9ad46a"/></linearGradient>` +
+  `<linearGradient id="leafD" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#0d2615"/><stop offset="1" stop-color="#2a5a2d"/></linearGradient>` +
+  `<linearGradient id="rockG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5d6b68"/><stop offset="1" stop-color="#1a2223"/></linearGradient>` +
+  `<linearGradient id="rockD" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c2630"/><stop offset="1" stop-color="#05080c"/></linearGradient>` +
+  `<linearGradient id="sandG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c8b48a"/><stop offset="1" stop-color="#7d6a48"/></linearGradient>` +
+  `<linearGradient id="hullG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd95a"/><stop offset=".55" stop-color="#e6a917"/><stop offset="1" stop-color="#9c6b06"/></linearGradient>`
+
+// A tapered blade of seagrass rooted at x, swaying from its base, with a light midrib.
+const blade = (x: number, h: number, lean: number, w: number, fill: string, d: number) =>
+  `<g transform="translate(${x.toFixed(0)} 1000)"><g class="sway" style="animation-delay:-${d.toFixed(1)}s;animation-duration:${(6 + (d % 3)).toFixed(1)}s">` +
+  `<path d="M${-w} 0C${(-w + lean * 0.3).toFixed(0)} ${(-h * 0.35).toFixed(0)} ${(lean * 0.8 - w * 0.4).toFixed(0)} ${(-h * 0.7).toFixed(0)} ${lean.toFixed(0)} ${-h.toFixed(0)}C${(lean * 0.8 + w * 0.4).toFixed(0)} ${(-h * 0.7).toFixed(0)} ${(w + lean * 0.3).toFixed(0)} ${(-h * 0.35).toFixed(0)} ${w} 0Z" fill="${fill}"/>` +
+  `<path d="M0 0Q${(lean * 0.5).toFixed(0)} ${(-h * 0.5).toFixed(0)} ${lean.toFixed(0)} ${-h.toFixed(0)}" stroke="#b9e88a" stroke-opacity=".3" stroke-width="1.5" fill="none"/></g></g>`
+
+// A broad sword-plant leaf, angled out from the clump.
+const leaf = (x: number, y: number, a: number, s: number, d: number) =>
+  `<g transform="translate(${x.toFixed(0)} ${y.toFixed(0)}) rotate(${a.toFixed(0)}) scale(${s.toFixed(2)})"><g class="sway" style="animation-delay:-${d.toFixed(1)}s">` +
+  `<path d="M0 0C-30-40-26-120 0-170C26-120 30-40 0 0Z" fill="url(#leafG)"/><path d="M0 0C-30-40-26-120 0-170C26-120 30-40 0 0Z" fill="url(#shade)" opacity=".5"/>` +
+  `<path d="M0 0V-165" stroke="#d6f0a8" stroke-opacity=".45" stroke-width="2"/></g></g>`
+
+const rock = (x: number, w: number, h: number, fill: string) =>
+  `<path d="M${x - w} 1000C${x - w} ${1000 - h * 0.7} ${x - w * 0.5} ${1000 - h} ${x} ${1000 - h}C${x + w * 0.6} ${1000 - h} ${x + w} ${1000 - h * 0.6} ${x + w} 1000Z" fill="${fill}"/>` +
+  `<path d="M${x - w * 0.6} ${1000 - h * 0.8}Q${x} ${1000 - h * 1.02} ${x + w * 0.5} ${1000 - h * 0.85}" stroke="#ffffff" stroke-opacity=".12" stroke-width="3" fill="none"/>`
+
+// One clump at the left edge; the right edge is the same clump mirrored.
+function clump(zone: number, seed: number): string {
+  const r = scatter(16, seed)
+  if (zone >= 2) return rock(120, 170, 120, 'url(#rockD)') + rock(330, 120, 70, 'url(#rockD)')
+  const back = r.slice(0, 7).map(([x, y], i) => blade(40 + (x / 1600) * 300, 330 + y * 0.25, ((y / 1000) - 0.5) * 120, 14, 'url(#leafD)', i * 0.9)).join('')
+  const front = r.slice(7, 13).map(([x, y], i) => blade(20 + (x / 1600) * 260, 260 + y * 0.3, ((x / 1600) - 0.3) * 160, 11, 'url(#leafG)', i * 1.3)).join('')
+  const leaves = r.slice(13).map(([x, y], i) => leaf(170 + (x / 1600) * 120, 1000, -35 + (y / 1000) * 70, 1.1 + (y / 1000) * 0.6, i * 1.7)).join('')
+  return `<g filter="url(#bMid)" opacity=".85">${back}</g>` + rock(120, 170, 110, 'url(#rockG)') + front + leaves + rock(330, 110, 60, 'url(#rockG)')
+}
+
+const frame = (zone: number) =>
+  clump(zone, 13) + `<g transform="translate(1600 0) scale(-1 1)">${clump(zone, 29)}</g>`
+
 function life(zone: number, pct: number, oxygen: number | undefined, hour: number): string {
   const nb = oxygen === undefined ? 3 : Math.ceil(oxygen / 20)
   const parts: string[] = []
@@ -453,14 +508,20 @@ function life(zone: number, pct: number, oxygen: number | undefined, hour: numbe
     parts.push(`<path d="M0 905Q400 870 800 905T1600 895V1000H0Z" fill="${c}"/>`)
 
   if (zone <= 1) {
-    const rays = [120, 420, 760, 1080].map(
-      (x, i) => `<path class="ray" style="animation-delay:-${i * 2.5}s" d="M${x} 0H${x + 90}L${x + 260} 1000H${x + 60}Z" fill="#ffffff"/>`,
+    // Soft shafts: a gradient across each and a mask fading them with depth, instead of hard edges.
+    const rays = [80, 380, 700, 1020].map(
+      (x, i) => `<path class="ray" style="animation-delay:-${i * 2.5}s" d="M${x} 0H${x + 150}L${x + 360} 1000H${x + 70}Z" fill="url(#rayG)"/>`,
     )
-    parts.push(`<g opacity="${zone === 0 ? 1 : 0.35}">${rays.join('')}</g>`)
+    parts.push(`<g mask="url(#rayM)" opacity="${zone === 0 ? 1 : 0.4}">${rays.join('')}</g>`)
+    // Far, out-of-focus fish: depth of field like a camera's.
+    const farFish = scatter(9, 41)
+      .map(([x, y]) => g((x / 1600) * 520, (y / 1000) * 160, 0.9, fish(zone === 0 ? '#2b6f78' : '#123a52')))
+      .join('')
+    parts.push(`<g filter="url(#bFar)" opacity=".55"><g transform="translate(300 330)"><g class="swimL" style="animation-duration:150s">${farFish}</g></g></g>`)
   }
   if (zone === 0) {
     if (pct < 8) parts.push(`<path d="M0 34Q100 14 200 34T400 34T600 34T800 34T1000 34T1200 34T1400 34T1600 34V0H0Z" fill="#bff3ff" opacity=".7"/>`)
-    parts.push(`<path d="M0 930Q300 900 640 935T1300 925T1600 930V1000H0Z" fill="#e8d39a"/>`)
+    parts.push(`<path d="M0 930Q300 900 640 935T1300 925T1600 930V1000H0Z" fill="url(#sandG)"/>`)
     parts.push(caustics)
     parts.push(g(140, 945, 1, coral), g(560, 955, 0.8, coral), g(1180, 950, 0.9, coral))
     const school = [[0, 0], [70, -30], [60, 34], [140, 6], [130, -50], [200, 30]]
@@ -535,6 +596,7 @@ function life(zone: number, pct: number, oxygen: number | undefined, hour: numbe
       parts.push(visitorArt(name))
     }
   }
+  parts.push(frame(zone))
   return parts.join('')
 }
 
@@ -607,8 +669,11 @@ export function sceneSvg(v: View): string {
     `<style>${CSS}</style>` +
     `<linearGradient id="sea" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${topC}"/><stop offset="1" stop-color="${bottomC}"/></linearGradient>` +
     CAUSTICS_DEFS +
+    DEFS +
     `<rect width="1600" height="1000" fill="url(#sea)"/>` +
+    (zoneOf(shown) <= 1 ? `<rect width="1600" height="300" fill="url(#topLight)" opacity="${zoneOf(shown) === 0 ? 1 : 0.4}"/>` : '') +
     `<g class="${v.enter === 'up' ? 'enUp' : v.enter === 'down' ? 'enDown' : ''}">${life(zoneOf(shown), shown, v.oxygen, v.hour)}</g>` +
+    `<rect width="1600" height="1000" fill="url(#vig)"/>` +
     (v.enter ? rush(v.enter) : '') +
     // The desktop app frosts its side panels but not the transcript, so the scene veils the
     // middle itself, in the app's mode: light veil for dark text, dark veil for light text.
