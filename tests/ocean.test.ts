@@ -1,19 +1,21 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { depthFromPct, nextWeek, sceneSvg, viewOf, zoneOf } from '../hooks/ocean'
+import { depthFromPct, nextWeek, pickPreview, sceneSvg, viewOf, visitorOf, visitorsOf, zoneOf } from '../hooks/ocean'
 
 const WEEK_A = '2026-12-07T00:00:00Z'
 const WEEK_B = '2026-12-14T00:00:00Z'
 
-test('usage maps to zone depths, 20% per zone', async () => {
+test('usage maps to zone depths, shallow zones taking most of the week', async () => {
   expect(depthFromPct(0)).toBe(0)
-  expect(depthFromPct(10)).toBe(100)
-  expect(depthFromPct(20)).toBe(200)
-  expect(depthFromPct(40)).toBe(1000)
-  expect(depthFromPct(50)).toBe(2500)
+  expect(depthFromPct(17.5)).toBe(100)
+  expect(depthFromPct(35)).toBe(200)
+  expect(depthFromPct(60)).toBe(1000)
+  expect(depthFromPct(80)).toBe(4000)
+  expect(depthFromPct(92)).toBe(6000)
   expect(depthFromPct(100)).toBe(11000)
   expect(depthFromPct(130)).toBe(11000)
-  expect(zoneOf(19.9)).toBe(0)
+  expect(zoneOf(34.9)).toBe(0)
+  expect(zoneOf(35)).toBe(1)
   expect(zoneOf(100)).toBe(4)
 })
 
@@ -38,7 +40,7 @@ test('expired windows read as a fresh week and a full tank', async () => {
 
 test('every zone draws a scene under the size limit', async () => {
   for (const pct of [0, 25, 50, 70, 95]) {
-    const svg = sceneSvg({ hasData: true, pct, maxPct: pct, oxygen: 40, refillMs: 60_000 })
+    const svg = sceneSvg({ hasData: true, pct, maxPct: pct, oxygen: 40, refillMs: 60_000, hour: 0 })
     expect(svg.length < 131_072).toBe(true)
     expect(svg.includes('NaN')).toBe(false)
   }
@@ -69,7 +71,29 @@ test('the backdrop draws on desktop and mobile from a usage reading', async ($, 
       props: { scene: 'deep-sea', plugin: 'deep-sea-depth', glass: false },
     } as never)
     const svg = await ui.find({ type: 'Svg' })
-    expect(String((svg as { props?: { alt?: string } })?.props?.alt ?? JSON.stringify(svg))).toContain('2,500m')
+    expect(String((svg as { props?: { alt?: string } })?.props?.alt ?? JSON.stringify(svg))).toContain('680m')
     await ui.unmount()
   }
+})
+
+test('a click picks a shallower zone, the current one, or nothing', async () => {
+  // Bar spans y 0.28..0.64 of the window; at 70% you are in the midnight zone.
+  expect(pickPreview(0.9, 0.3, 70)).toBe(17.5) // sunlit
+  expect(pickPreview(0.9, 0.45, 70)).toBe(47.5) // twilight
+  expect(pickPreview(0.9, 0.1, 70)).toBe(17.5) // above the bar counts as the surface
+  expect(pickPreview(0.9, 0.55, 70)).toBe('current')
+  expect(pickPreview(0.9, 0.6, 70)).toBe('ignore') // deeper than now
+  expect(pickPreview(0.9, 0.9, 70)).toBe('ignore') // below the bar
+  expect(pickPreview(0.3, 0.3, 70)).toBe('ignore') // not on the gauge side
+})
+
+test('special visitors follow the tank and the hour', async () => {
+  expect(visitorsOf(0, 1, 95)).toContain('돌고래 무리')
+  expect(visitorsOf(1, 1, 10)).toContain('상어')
+  expect(visitorsOf(3, 1, 10)).toEqual([])
+  // Over a day, some hours bring a visitor to the sunlit zone and some do not.
+  const day = Array.from({ length: 24 }, (_, h) => visitorOf(0, 500_000 + h))
+  expect(day.some(v => v !== undefined)).toBe(true)
+  expect(day.some(v => v === undefined)).toBe(true)
+  expect(sceneSvg({ hasData: true, pct: 10, maxPct: 10, oxygen: 95, hour: 0 }).includes('특별 손님')).toBe(true)
 })
