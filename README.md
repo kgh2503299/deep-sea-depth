@@ -16,6 +16,8 @@ A Claude Code mod that turns your usage into a dive. The more of your **weekly l
 
 Plants need light, so they only grow in the sunlit zone. Deeper, the foreground is animals that need none.
 
+Each zone is a painted scene, and every creature and object is drawn from an AI picture traced to vector art, all in one style. When a busy scene would be too large for the backdrop, guests and then the other creatures switch to simpler hand-drawn shapes, so the painting stays.
+
 **Special guests**
 
 | Guest | When | Zone |

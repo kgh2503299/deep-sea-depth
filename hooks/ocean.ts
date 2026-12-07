@@ -1,7 +1,12 @@
 // Pure logic and the SVG scene: no `$` here, so tests can call it directly.
 
+import { BACKGROUNDS } from './backgrounds'
+import { SPRITES } from './sprites'
+
 export type Reading = { pct: number; resetsAt?: string }
 export type Week = { pct: number; maxPct: number; resetsAt?: string }
+// Which pictures may be AI sprites: all of them, only the common ones, or none (hand-drawn art everywhere).
+export type Art = 'all' | 'common' | 'hand'
 export type View = {
   hasData: boolean
   pct: number // weekly usage, 0..100
@@ -18,6 +23,9 @@ export type View = {
   date?: number // day of the month, Korea time
   moonDay?: number // days since the last new moon, 0..29.5
   refilled?: boolean // the 5-hour tank just refilled: play the refill burst
+  lite?: boolean // thin out decorative extras so the painted background still fits
+  art?: Art // undefined means 'all'
+  backdrop?: boolean // a painted background layer is drawn under this scene: leave out the water, floor and frame
 }
 
 export const PREVIEW_MS = 10_000
@@ -42,12 +50,14 @@ export function pickPreview(x: number, y: number, currentPct: number): number | 
 }
 
 // Depths are the real zone bounds. The shallow, familiar zones get most of the week:
-// sunlit 0-35%, twilight 35-60%, midnight 60-80%, abyss 80-92%, hadal 92-100%.
-const BOUNDS = [0, 200, 1000, 4000, 6000, 11000]
-export const ZONE_PCT = [0, 35, 60, 80, 92, 100]
-export const ZONES = ['햇빛층', '박명층', '자정층', '심해층', '초심해층']
+// surface 0-12% (0-10 m, sky above the waterline), sunlit 12-35%, twilight 35-60%, midnight 60-80%,
+// abyss 80-92%, hadal 92-100%. Zone 0 is the surface; the sea zones are 1..5.
+const BOUNDS = [0, 10, 200, 1000, 4000, 6000, 11000]
+export const ZONE_PCT = [0, 12, 35, 60, 80, 92, 100]
+export const ZONES = ['수면', '햇빛층', '박명층', '자정층', '심해층', '초심해층']
 // Water colours [top, bottom] at each zone bound in ZONE_PCT.
 const WATER: [string, string][] = [
+  ['#6cc3d6', '#2a8fa3'],
   ['#3f9fae', '#0f5662'],
   ['#16607a', '#0a3448'],
   ['#0b3a5c', '#05203c'],
@@ -63,7 +73,7 @@ export const clampPct = (p: number) => Math.min(100, Math.max(0, Number.isFinite
 export function zoneOf(pct: number): number {
   const p = clampPct(pct)
   let i = 0
-  while (i < 4 && p >= at(ZONE_PCT, i + 1)) i++
+  while (i < ZONES.length - 1 && p >= at(ZONE_PCT, i + 1)) i++
   return i
 }
 
@@ -113,6 +123,18 @@ export function viewOf(week: Week | undefined, five: Reading | undefined, now: n
     moonDay: moonDayOf(now),
   }
 }
+
+/** The painted background of a zone (Flow picture traced with vtracer), nested to fill the 1600x1000 scene. */
+export function backgroundLayer(zone: number): string {
+  const b = at(BACKGROUNDS, zone)
+  const stops = b.stops.map((c, i) => `<stop offset="${b.offsets?.[i] ?? i / (b.stops.length - 1)}" stop-color="${c}"/>`).join('')
+  return (
+    `<linearGradient id="bgW" x1="0" y1="0" x2="0" y2="1">${stops}</linearGradient><rect width="1600" height="1000" fill="url(#bgW)"/>` +
+    `<svg x="0" y="0" width="1600" height="1000" viewBox="0 0 ${b.w} ${b.h}" preserveAspectRatio="xMidYMid slice">${b.body}</svg>`
+  )
+}
+
+export const SVG_LIMIT = 131_072
 
 // Mean synodic month from a known new moon (2000-01-06 18:14 UTC): accurate to within a day.
 const DAY = 86_400_000
@@ -169,11 +191,44 @@ function scatter(n: number, seed: number): [number, number, number][] {
 const g = (x: number, y: number, s: number, body: string, cls = '', flip = false) =>
   `<g transform="translate(${x} ${y})"><g class="${cls}"><g transform="scale(${flip ? -s : s} ${s})">${body}</g></g></g>`
 
-const fish = (c: string) =>
+const fishBody = (c: string) =>
   `<path d="M-26 0L-46-13L-46 13Z" fill="${c}" opacity=".85"/><path d="M-8-11Q4-24 16-10" fill="${c}" opacity=".75"/>` +
   `<ellipse rx="30" ry="13" fill="${c}"/><ellipse rx="30" ry="13" fill="url(#shade)"/>` +
   `<path d="M8-10Q12 0 8 10" stroke="#000000" stroke-opacity=".18" stroke-width="2" fill="none"/>` +
   `<circle cx="17" cy="-3" r="2.6" fill="#012"/><circle cx="17.8" cy="-3.8" r=".9" fill="#ffffff"/>`
+
+// Fish are drawn many times (schools, shoals, parades): each colour is defined once and placed with <use>,
+// which keeps a busy scene small enough to carry the painted background.
+const FISH_COLOURS: string[] = []
+const fish = (c: string) => {
+  let i = FISH_COLOURS.indexOf(c)
+  if (i < 0) i = FISH_COLOURS.push(c) - 1
+  return `<use href="#fs${i}"/>`
+}
+const fishDefs = (scene: string) =>
+  FISH_COLOURS.map((c, i) => (scene.includes(`#fs${i}"`) ? `<g id="fs${i}">${fishBody(c)}</g>` : '')).join('')
+
+// An AI sprite is defined once (centred on the origin so g()'s turn and flip match the hand art) and placed with <use>.
+// width is in hand-art units; the hand art comes back when the sprite is missing or the ladder asks for it.
+const sprite = (v: View, name: string, width: number, hand: string, special = false) => {
+  const sp = SPRITES[name]
+  if (!sp || v.art === 'hand' || (special && v.art === 'common')) return hand
+  return `<use href="#sp-${name}" transform="scale(${width / sp.w})"/>`
+}
+// Every sprite id the scenes can ask for (a test checks each is in SPRITES; keep in step with the sprite()/seated() calls).
+export const SPRITE_NAMES = ['anemone', 'angler', 'atlantis', 'atolla', 'blueWhale', 'boat', 'chestClosed', 'chestOpen', 'clamClosed', 'clamOpen', 'clownfish', 'combJelly', 'crab', 'diver', 'dolphin', 'dumbo', 'flag', 'ghost', 'gull', 'humpback', 'jellyPink', 'jellyPurple', 'jellyTeal', 'kraken', 'lanternfish', 'manta', 'megalodon', 'mermaid', 'moonJelly', 'oarfish', 'octopus', 'orca', 'reefFish', 'sardine', 'seahorse', 'shark', 'siphon', 'snailfish', 'spermWhale', 'squid', 'starfish', 'stingray', 'sub', 'sunfish', 'turtle', 'vent', 'whale', 'whaleShark', 'wreck', 'xmasCoral', 'yellowtail']
+// A guest standing on the floor: the sprite is centred, so its centre sits half its height above `floor`,
+// and the hand art (which stands on its origin) is shifted down by the same half height; both rungs rest on the floor.
+const seated = (v: View, name: string, width: number, hand: string, x: number, floor: number, s: number) => {
+  const half = ((SPRITES[name] ? (SPRITES[name].h * width) / SPRITES[name].w : 0) / 2)
+  return g(x, floor - half * s, s, sprite(v, name, width, `<g transform="translate(0 ${half.toFixed(1)})">${hand}</g>`, true))
+}
+const spriteDefs = (scene: string) => {
+  const used = new Set([...scene.matchAll(/#sp-([A-Za-z]+)"/g)].map(m => m[1]))
+  return Object.entries(SPRITES)
+    .map(([name, { w, h, body }]) => (used.has(name) ? `<g id="sp-${name}"><g transform="translate(${-w / 2} ${-h / 2})">${body}</g></g>` : ''))
+    .join('')
+}
 
 const turtle =
   `<ellipse cx="62" rx="13" ry="10" fill="#79b57d"/><ellipse cx="20" cy="-30" rx="26" ry="9" fill="#79b57d" transform="rotate(-25 20 -30)"/>` +
@@ -201,8 +256,8 @@ const whale =
   `<path d="M-180 42C-60 74 110 70 230 50" stroke="#9fb9d1" stroke-width="3" fill="none" opacity=".4"/>` +
   `<path d="M60 40L0 112L104 52Z" fill="#284766"/><circle cx="200" cy="10" r="5" fill="#0b1520"/>`
 
+const subBeam = `<path d="M140-10L560-130L560 130L140 10Z" fill="#fff6c2" opacity=".14"/>`
 const sub = (lit: boolean) =>
-  (lit ? `<path d="M140-10L560-130L560 130L140 10Z" fill="#fff6c2" opacity=".14"/>` : '') +
   `<ellipse cx="-152" rx="10" ry="30" fill="#7b6a2a"/><rect x="-146" y="-6" width="12" height="12" fill="#7b6a2a"/>` +
   `<rect x="-140" y="-40" width="280" height="80" rx="40" fill="url(#hullG)"/><rect x="-30" y="-82" width="72" height="46" rx="10" fill="#e0ae1c"/>` +
   `<path d="M20-82V-104H40" stroke="#9c8a3c" stroke-width="5" fill="none"/>` +
@@ -231,10 +286,13 @@ const angler =
   [66, 74, 82].map(x => `<path d="M${x} ${-14 + (x - 66) / 2}l4 10l4-10Z" fill="#f2efe6"/>`).join('') +
   `<circle cx="40" cy="-24" r="6" fill="#d9f7ff"/>`
 
-const jelly = (c: string) =>
-  `<g class="glow" filter="url(#glowF)">` +
+const jellyHand = (c: string) =>
   [-28, -12, 4, 20].map(x => `<path d="M${x} 0q10 30 0 60t0 60" stroke="${c}" stroke-width="3" fill="none" opacity=".6"/>`).join('') +
-  `<path d="M-46 0C-46-60 46-60 46 0Q23 10 0 0Q-23 10-46 0Z" fill="${c}" opacity=".55"/><path d="M-46 0C-46-60 46-60 46 0Q23 10 0 0Q-23 10-46 0Z" fill="url(#shade)"/></g>`
+  `<path d="M-46 0C-46-60 46-60 46 0Q23 10 0 0Q-23 10-46 0Z" fill="${c}" opacity=".55"/><path d="M-46 0C-46-60 46-60 46 0Q23 10 0 0Q-23 10-46 0Z" fill="url(#shade)"/>`
+
+// The glow filter stays outside, on the sprite or the hand art alike.
+const jelly = (v: View, c: string) =>
+  `<g class="glow" filter="url(#glowF)">${sprite(v, c === '#b98cff' ? 'jellyPurple' : c === '#6ff0e0' ? 'jellyTeal' : 'jellyPink', 170, jellyHand(c))}</g>`
 
 const snailfish =
   `<path d="M0 0C24-20 64-16 76 0C64 12 24 18 0 0Z" fill="#f2c4cf" opacity=".85"/>` +
@@ -302,8 +360,6 @@ const atollaBody =
     return `<circle class="chase" style="animation-delay:-${(i * 0.25).toFixed(2)}s" cx="${(Math.cos(a) * 54).toFixed(1)}" cy="${(Math.sin(a) * 20).toFixed(1)}" r="3.5" fill="#7fd8ff" opacity=".3"/>`
   }).join('')
 
-const atolla = `<g filter="url(#glowF)">${atollaBody}</g>`
-
 // Siphonophore: a long colonial chain whose lights ripple along it.
 const siphonBody =
   `<path d="M0 0${Array.from({ length: 22 }, (_, i) => `L${i * 26} ${(Math.sin(i / 3) * 18).toFixed(1)}`).join('')}" stroke="#9ff3ff" stroke-opacity=".25" stroke-width="2" fill="none"/>` +
@@ -312,8 +368,6 @@ const siphonBody =
     (_, i) =>
       `<circle class="chase" style="animation-delay:-${(i * 0.14).toFixed(2)}s" cx="${i * 26}" cy="${(Math.sin(i / 3) * 18).toFixed(1)}" r="${i === 0 ? 7 : 4}" fill="#9ff3ff" opacity=".3"/>`,
   ).join('')
-
-const siphon = `<g filter="url(#glowF)">${siphonBody}</g>`
 
 // ---------- familiar shallow-water animals ----------
 
@@ -400,21 +454,32 @@ export function visitorOf(zone: number, hour: number): string | undefined {
   return h % 10 < 4 && pool.length > 0 ? pool[(h >>> 8) % pool.length] : undefined
 }
 
-function visitorArt(name: string): string {
+function visitorArt(v: View, name: string): string {
   switch (name) {
     case '혹등고래':
-      return g(800, 240, 0.75, humpback, 'swimL', true)
+      return g(800, 240, 0.75, sprite(v, 'humpback', 696, humpback, true), 'swimL', true)
     case '만타가오리':
-      return g(700, 500, 0.9, manta, 'swimR')
+      return g(700, 500, 0.9, sprite(v, 'manta', 300, manta, true), 'swimR')
     case '고래상어':
-      return g(800, 700, 0.8, whaleShark, 'swimR')
+      return g(800, 700, 0.8, sprite(v, 'whaleShark', 590, whaleShark, true), 'swimR')
     case '범고래':
-      return g(700, 360, 0.8, orca, 'swimL', true) + g(880, 430, 0.65, orca, 'swimL', true)
+      return g(700, 360, 0.8, sprite(v, 'orca', 326, orca, true), 'swimL', true) + g(880, 430, 0.65, sprite(v, 'orca', 326, orca, true), 'swimL', true)
     case '향고래':
-      return g(800, 230, 0.8, spermWhale, 'swimL', true)
+      return g(800, 230, 0.8, sprite(v, 'spermWhale', 650, spermWhale, true), 'swimL', true)
     default:
       return ''
   }
+}
+
+/** Guests above and at the waterline: dolphins leaping at 90%+ oxygen, gulls by day, sunset, a humpback blowing. */
+function surfaceGuestsOf(v: SpecialContext): string[] {
+  const kh = v.kstHour ?? 12
+  const list: string[] = []
+  if (visitorOf(0, v.hour) === '혹등고래') list.push('혹등고래')
+  if (v.oxygen !== undefined && v.oxygen >= 90) list.push('돌고래 점프')
+  if (kh >= 6 && kh < 18) list.push('갈매기 떼')
+  if (kh >= 17 && kh < 19) list.push('노을')
+  return list
 }
 
 type SpecialContext = Pick<View, 'hour' | 'oxygen' | 'kstHour' | 'weekday' | 'month' | 'date' | 'moonDay'>
@@ -442,8 +507,10 @@ const isFullMoon = (v: SpecialContext) => v.moonDay !== undefined && Math.abs(v.
  * time); the Friday-evening parade; a summer jellyfish bloom; winter yellowtail; Christmas coral
  * (Dec 20-26); the wreck's treasure at 50%+ oxygen; a flag at the bottom of the trench past 10,000 m.
  */
-export function visitorsOf(zone: number, pct: number, v: SpecialContext): string[] {
+export function visitorsOf(full: number, pct: number, v: SpecialContext): string[] {
   const { hour, oxygen } = v
+  if (full === 0) return surfaceGuestsOf(v)
+  const zone = full - 1 // sea zones: 0 sunlit .. 4 hadal
   const legends: string[] = []
   const rares: string[] = []
   const list: string[] = []
@@ -489,7 +556,10 @@ export const CATALOG: [string, string][] = [
   ['개복치', '희귀 · 햇빛층, 5% 확률'],
   ['산갈치', '희귀 · 박명층·자정층, 5% 확률'],
   ['덤보문어', '희귀 · 심해층·초심해층, 5% 확률'],
-  ['혹등고래', '시간별 손님 · 햇빛층'],
+  ['혹등고래', '시간별 손님 · 수면·햇빛층'],
+  ['돌고래 점프', '수면 · 산소 90% 이상'],
+  ['갈매기 떼', '수면 · 낮 6시~18시'],
+  ['노을', '수면 · 17시~19시'],
   ['만타가오리', '시간별 손님 · 햇빛층·박명층'],
   ['고래상어', '시간별 손님 · 햇빛층·박명층'],
   ['범고래', '시간별 손님 · 햇빛층·박명층'],
@@ -565,6 +635,8 @@ const tentacle = (x: number, h: number, dir: number, d: number) => {
     .join('')
   return `<g class="sway" style="animation-duration:${7 + d}s;animation-delay:-${d}s"><path d="${path}" stroke="#4a1622" stroke-width="44" stroke-linecap="round" fill="none"/><path d="${path}" stroke="#7d2a3a" stroke-width="28" stroke-linecap="round" fill="none"/>${suckers}</g>`
 }
+const KRAKEN_AT = [300, 650] as const
+const FLAG_W = 70
 const kraken =
   tentacle(300, 640, 1, 0) + tentacle(430, 520, -1, 1.5) + tentacle(1250, 600, -1, 0.8) + tentacle(1130, 460, 1, 2.2) +
   `<g filter="url(#glowF)" class="glow"><ellipse cx="380" cy="990" rx="34" ry="20" fill="#ffd34d"/><ellipse cx="380" cy="990" rx="8" ry="18" fill="#2a1500"/></g>`
@@ -581,9 +653,9 @@ const ghost =
   `<g filter="url(#bMid)" class="glow"><path d="M0-120C40-120 60-80 60-30C60 20 70 60 90 100C60 90 40 110 20 96C0 120-20 96-40 110C-50 80-70 70-80 90C-70 40-60 0-60-30C-60-80-40-120 0-120Z" fill="#dff6ff" opacity=".4"/></g>` +
   `<g filter="url(#glowF)"><ellipse cx="-18" cy="-60" rx="8" ry="12" fill="#9ff3ff"/><ellipse cx="18" cy="-60" rx="8" ry="12" fill="#9ff3ff"/></g>`
 
-const plankton =
+const planktonOf = (n: number) =>
   `<g filter="url(#glowF)">` +
-  scatter(60, 71)
+  scatter(n, 71)
     .map(([x, y, r]) => `<circle class="chase" style="animation-delay:-${(r * 3).toFixed(1)}s;animation-duration:${(3 + r * 3).toFixed(1)}s" cx="${x.toFixed(0)}" cy="${(y * 0.9).toFixed(0)}" r="${(1.5 + r * 1.5).toFixed(1)}" fill="#7ff6ff" opacity=".25"/>`)
     .join('') +
   `</g>`
@@ -621,9 +693,9 @@ const chest = (open: boolean) =>
     : `<path d="M-40-30Q0-62 40-30Z" fill="#6b4422" stroke="#c9a227" stroke-width="3"/>`)
 
 // Coral spawning: after dark, pink eggs drift up from the reef.
-const spawning =
+const spawningOf = (n: number) =>
   `<g filter="url(#glowF)">` +
-  scatter(44, 53)
+  scatter(n, 53)
     .map(([x, y, r]) => {
       // From the reef at the two edges people can see: beside the sidebar and beside the gauge.
       const base = r < 0.5 ? 380 : 1240
@@ -633,9 +705,8 @@ const spawning =
   `</g>`
 
 // A flag planted at the bottom of the trench.
-const flag =
-  `<path d="M0 0V-90" stroke="#cfd8dc" stroke-width="4"/><g class="sway"><path d="M0-90H54L44-76L54-62H0Z" fill="#ff5252"/></g>` +
-  `<text x="0" y="18" font-size="13" fill="#e3f2fd" text-anchor="middle">챌린저 해연</text>`
+const flag = `<path d="M0 0V-90" stroke="#cfd8dc" stroke-width="4"/><g class="sway"><path d="M0-90H54L44-76L54-62H0Z" fill="#ff5252"/></g>`
+const flagLabel = `<text x="0" y="18" font-size="13" fill="#e3f2fd" text-anchor="middle">챌린저 해연</text>`
 
 // A minute of bubbles pouring up both visible edges when the 5-hour tank refills.
 const refillBurst =
@@ -681,6 +752,9 @@ const CSS =
   `.shoal{animation:shoal 13s ease-in-out infinite}@keyframes shoal{0%,100%{transform:translate(0,0)}25%{transform:translate(-30px,40px)}50%{transform:translate(10px,70px)}75%{transform:translate(30px,20px)}}` +
   `.rise{animation:rise 24s linear infinite}@keyframes rise{0%{transform:translateY(0);opacity:0}10%{opacity:.85}100%{transform:translateY(-700px);opacity:0}}` +
   `.fadeOut{animation:fadeOut 2.4s ease-out both}@keyframes fadeOut{from{opacity:1}to{opacity:0}}` +
+  `.waveA{animation:waveA 7s linear infinite}@keyframes waveA{to{transform:translateX(200px)}}` +
+  `.waveB{animation:waveB 11s linear infinite}@keyframes waveB{to{transform:translateX(-200px)}}` +
+  `.leap{animation:leap 4.5s ease-in-out infinite}@keyframes leap{0%{transform:translate(0,90px) rotate(-40deg);opacity:0}15%{opacity:1}50%{transform:translate(170px,-130px) rotate(0deg)}85%{opacity:1}100%{transform:translate(340px,90px) rotate(40deg);opacity:0}}` +
   `.prog{transform-box:fill-box;transform-origin:left center;animation:prog ${PREVIEW_MS / 1000}s linear both}@keyframes prog{from{transform:scaleX(1)}to{transform:scaleX(0)}}` +
   `.swimR{animation:swimR 80s linear -40s infinite}@keyframes swimR{from{transform:translateX(-1300px)}to{transform:translateX(1300px)}}` +
   `.swimL{animation:swimL 110s linear -55s infinite}@keyframes swimL{from{transform:translateX(1300px)}to{transform:translateX(-1300px)}}` +
@@ -789,59 +863,137 @@ function clump(zone: number, seed: number): string {
 const frame = (zone: number) =>
   clump(zone, 13) + `<g transform="translate(1600 0) scale(-1 1)">${clump(zone, 29)}</g>`
 
-function life(zone: number, pct: number, v: View): string {
+// ---------- the surface: sky, sun or moon, clouds and a boat above the waterline ----------
+
+const cloud = (tint: string) =>
+  `<g fill="${tint}" opacity=".85"><ellipse cx="0" cy="0" rx="70" ry="26"/><ellipse cx="-48" cy="10" rx="46" ry="20"/><ellipse cx="52" cy="8" rx="52" ry="22"/><ellipse cx="10" cy="-18" rx="40" ry="24"/></g>`
+
+const boat =
+  `<path d="M-90 0H90L70 26H-70Z" fill="#7a3f2a"/><path d="M-90 0H90L70 26H-70Z" fill="url(#shade)"/>` +
+  `<rect x="-30" y="-34" width="56" height="34" rx="4" fill="#f2efe6"/><rect x="-20" y="-26" width="14" height="12" rx="2" fill="#9fd4e6"/>` +
+  `<path d="M40 0V-90" stroke="#5b4636" stroke-width="5"/><path d="M42-86L92-20H42Z" fill="#f7f4ea"/>`
+
+const gull = `<path d="M-16 0Q-8-10 0 0Q8-10 16 0" stroke="#2b3440" stroke-width="3" fill="none" stroke-linecap="round"/>`
+
+// The waterline at 0 m, where the surface painting has it, and where it is at a depth: near the top at 10 m.
+const SURFACE_LINE = 430
+const surfaceLine = (pct: number) => Math.round(SURFACE_LINE - (Math.min(10, depthFromPct(pct)) / 10) * 380)
+
+function surface(pct: number, v: View, specials: string[]): string {
+  const wy = surfaceLine(pct)
+  const painted = v.backdrop === true
+  const kh = v.kstHour ?? 12
+  const night = isNight(v)
+  const dusk = specials.includes('노을')
+  const sky = night ? ['#0b1430', '#2a3f6b'] : dusk ? ['#e9825a', '#ffd59e'] : ['#6fbfe6', '#e3f5fc']
+  const sea = night ? ['#1d4a6b', '#071c30'] : ['#4fbcd0', '#0f6f8a']
+  const parts: string[] = []
+  parts.push(`<linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${sky[0]}"/><stop offset="1" stop-color="${sky[1]}"/></linearGradient>`)
+  parts.push(`<linearGradient id="seaS" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${sea[0]}"/><stop offset="1" stop-color="${sea[1]}"/></linearGradient>`)
+  if (!painted) parts.push(`<rect width="1600" height="${wy}" fill="url(#sky)"/>`)
+  else if (night) parts.push(`<rect width="1600" height="${wy}" fill="#0b1430" opacity=".82"/><rect y="${wy}" width="1600" height="${1000 - wy}" fill="#061a33" opacity=".55"/>`)
+  else if (dusk) parts.push(`<rect width="1600" height="${wy}" fill="#ff7a45" opacity=".35"/>`)
+  const sx = 1120
+  const sy = Math.max(60, wy * 0.38)
+  if (painted && !night) {
+    // the painting's own sun and clouds stand
+  } else if (night) {
+    parts.push(scatter(36, 101).map(([x, y, r]) => `<circle class="chase" style="animation-delay:-${(r * 3).toFixed(1)}s;animation-duration:${(4 + r * 4).toFixed(1)}s" cx="${x.toFixed(0)}" cy="${((y / 1000) * (wy - 20)).toFixed(0)}" r="${(1 + r * 1.4).toFixed(1)}" fill="#ffffff" opacity=".5"/>`).join(''))
+    parts.push(`<g filter="url(#glowF)"><circle cx="${sx}" cy="${sy}" r="38" fill="#f4f1de"/></g><circle cx="${sx + 14}" cy="${sy - 8}" r="32" fill="${sky[0]}" opacity=".9"/>`)
+  } else {
+    const sun = dusk ? '#ff7b3a' : '#fff6c8'
+    parts.push(`<circle cx="${sx}" cy="${sy}" r="150" fill="${sun}" opacity=".22"/><g filter="url(#glowF)"><circle cx="${sx}" cy="${sy}" r="56" fill="${sun}"/></g>`)
+    const tint = dusk ? '#ffe0cf' : '#ffffff'
+    parts.push(g(500, Math.max(70, wy * 0.3), 1, cloud(tint), 'swimL', false).replace('class="swimL"', 'class="swimL" style="animation-duration:260s"'))
+    parts.push(g(1300, Math.max(110, wy * 0.55), 0.7, cloud(tint), 'swimL', false).replace('class="swimL"', 'class="swimL" style="animation-duration:320s;animation-delay:-120s"'))
+  }
+  if (specials.includes('갈매기 떼')) {
+    const flock = [[0, 0], [40, -16], [80, 6]].map(([x, y]) => g(x ?? 0, y ?? 0, 1, `<g class="bob" style="animation-duration:2.5s">${sprite(v, 'gull', 32, gull, true)}</g>`)).join('')
+    parts.push(`<g transform="translate(300 ${Math.max(60, wy * 0.45)})"><g class="swimR" style="animation-duration:70s">${flock}</g></g>`)
+  }
+  // The water, the light coming down through it, and the life just under the surface.
+  if (!painted) parts.push(`<rect y="${wy}" width="1600" height="${1000 - wy}" fill="url(#seaS)"/>`)
+  // the painting leaves its soft rays out (they trace badly), so these moving ones are drawn over it too
+  parts.push(
+    [120, 520, 900].map((x, i) => `<path class="ray" style="animation-delay:-${i * 3}s" d="M${x} ${wy}H${x + 140}L${x + 320} 1000H${x + 60}Z" fill="url(#rayG)" opacity="${painted ? 0.35 : 0.5}"/>`).join(''),
+  )
+  const sardines = scatter(10, 31).map(([x, y, r]) => g((x / 1600) * 200, (y / 1000) * 70, 0.35, `<g class="bob" style="animation-duration:${(2 + r * 2).toFixed(1)}s">${sprite(v, 'sardine', 76, fish('#c9d6df'))}</g>`, '', true)).join('')
+  parts.push(`<g transform="translate(700 ${wy + 170})"><g class="swimL" style="animation-duration:70s"><g class="shoal" style="animation-duration:9s">${sardines}</g></g></g>`)
+  parts.push(g(1240, wy + 300, 0.8, `<g class="bob" style="animation-duration:9s">${sprite(v, 'moonJelly', 80, moonJelly)}</g>`))
+  parts.push(g(330, wy + 70, 0.9, `<g class="turnA"><g class="bob">${sprite(v, 'diver', 320, diver)}</g></g>${bubbles(20, -30, v.oxygen === undefined ? 3 : Math.ceil(v.oxygen / 20))}`, 'wanderA'))
+  if (specials.includes('돌고래 점프')) {
+    parts.push([0, 1, 2].map(i => `<g transform="translate(${420 + i * 60} ${wy})"><g class="leap" style="animation-delay:-${(i * 1.2).toFixed(1)}s">${g(0, 0, 0.6, sprite(v, 'dolphin', 208, dolphin, true))}</g></g>`).join(''))
+  }
+  if (specials.includes('혹등고래')) {
+    parts.push(g(1000, wy + 30, 0.55, sprite(v, 'humpback', 696, humpback, true), 'swimL', true))
+    parts.push(`<g class="glow"><ellipse cx="880" cy="${wy - 50}" rx="16" ry="44" fill="#ffffff" opacity=".7"/></g>`)
+  }
+  // The waterline: two drifting wave bands and a line of foam, drawn over sky and sea.
+  const wave = (dy: number, amp: number) => `M-200 ${wy + dy}${Array.from({ length: 10 }, (_, i) => `q50 ${i % 2 ? amp : -amp} 100 0q50 ${i % 2 ? -amp : amp} 100 0`).join('')}V${wy + dy + 30}H-200Z`
+  if (!painted) parts.push(`<path class="waveA" d="${wave(0, 7)}" fill="${sea[0]}" opacity=".9"/><path class="waveB" d="${wave(4, 5)}" fill="${sea[0]}"/>`)
+  parts.push(`<path class="waveA" d="M-200 ${wy}${Array.from({ length: 20 }, (_, i) => `q50 ${i % 2 ? 7 : -7} 100 0`).join('')}" stroke="#ffffff" stroke-opacity=".7" stroke-width="3" fill="none"/>`)
+  parts.push(g(260, wy + (SPRITES.boat && v.art !== 'hand' ? 8 - (SPRITES.boat.h * 182) / SPRITES.boat.w / 2 : -4), 1, sprite(v, 'boat', 182, boat), 'bob'))
+  if (!night && !painted) parts.push(`<g class="glow">${[0, 1, 2, 3].map(i => `<path d="M${sx - 70 + i * 40} ${wy + 14 + (i % 2) * 10}h${30 - (i % 2) * 10}" stroke="#ffffff" stroke-width="3" stroke-linecap="round" opacity=".8"/>`).join('')}</g>`)
+  return parts.join('')
+}
+
+function life(full: number, pct: number, v: View): string {
   const oxygen = v.oxygen
-  const specials = visitorsOf(zone, pct, v)
+  const specials = visitorsOf(full, pct, v)
+  if (full === 0) return surface(pct, v, specials)
+  const zone = full - 1 // sea zones: 0 sunlit .. 4 hadal
   const nb = oxygen === undefined ? 3 : Math.ceil(oxygen / 20)
   const parts: string[] = []
-  const seabed = (c: string) =>
-    parts.push(`<path d="M0 905Q400 870 800 905T1600 895V1000H0Z" fill="${c}"/>`)
+  const painted = v.backdrop === true
+  const seabed = (c: string) => {
+    if (!painted) parts.push(`<path d="M0 905Q400 870 800 905T1600 895V1000H0Z" fill="${c}"/>`)
+  }
 
   if (zone <= 1) {
     // Soft shafts: a gradient across each and a mask fading them with depth, instead of hard edges.
     const rays = [80, 380, 700, 1020].map(
       (x, i) => `<path class="ray" style="animation-delay:-${i * 2.5}s" d="M${x} 0H${x + 150}L${x + 360} 1000H${x + 70}Z" fill="url(#rayG)"/>`,
     )
-    parts.push(`<g mask="url(#rayM)" opacity="${zone === 0 ? 1 : 0.4}">${rays.join('')}</g>`)
+    parts.push(`<g mask="url(#rayM)" opacity="${(zone === 0 ? 1 : 0.4) * (painted ? 0.5 : 1)}">${rays.join('')}</g>`)
     // Far, out-of-focus fish: depth of field like a camera's.
     const farFish = scatter(9, 41)
       .map(([x, y]) => g((x / 1600) * 520, (y / 1000) * 160, 0.9, fish(zone === 0 ? '#2b6f78' : '#123a52')))
       .join('')
-    parts.push(`<g filter="url(#bFar)" opacity=".55"><g transform="translate(300 330)"><g class="swimL" style="animation-duration:150s">${farFish}</g></g></g>`)
+    if (!painted) parts.push(`<g filter="url(#bFar)" opacity=".55"><g transform="translate(300 330)"><g class="swimL" style="animation-duration:150s">${farFish}</g></g></g>`)
   }
   if (zone === 0) {
     if (pct < 8) parts.push(`<path d="M0 34Q100 14 200 34T400 34T600 34T800 34T1000 34T1200 34T1400 34T1600 34V0H0Z" fill="#bff3ff" opacity=".7"/>`)
-    parts.push(`<path d="M0 930Q300 900 640 935T1300 925T1600 930V1000H0Z" fill="url(#sandG)"/>`)
-    parts.push(caustics)
-    parts.push(g(140, 945, 1, coral), g(560, 955, 0.8, coral), g(1180, 950, 0.9, coral))
+    if (!painted) parts.push(`<path d="M0 930Q300 900 640 935T1300 925T1600 930V1000H0Z" fill="url(#sandG)"/>`)
+    if (!v.lite && !painted) parts.push(caustics) // a painting brings its own light
+    if (!painted) parts.push(g(140, 945, 1, coral), g(560, 955, 0.8, coral), g(1180, 950, 0.9, coral))
     const school = [[0, 0], [70, -30], [60, 34], [140, 6], [130, -50], [200, 30]]
-      .map(([x, y], i) => g(x ?? 0, y ?? 0, 0.8, `<g class="bob" style="animation-duration:${2.5 + (i % 3) * 0.8}s;animation-delay:-${i * 0.7}s">${fish(i % 2 ? '#ffb02e' : '#3fd0ff')}</g>`))
+      .map(([x, y], i) => g(x ?? 0, y ?? 0, 0.8, `<g class="bob" style="animation-duration:${2.5 + (i % 3) * 0.8}s;animation-delay:-${i * 0.7}s">${sprite(v, 'reefFish', 76, fish(i % 2 ? '#ffb02e' : '#3fd0ff'))}</g>`))
       .join('')
     parts.push(`<g transform="translate(500 620)"><g class="swimR"><g class="shoal">${school}</g></g></g>`)
-    parts.push(g(900, 300, 1, turtle, 'swimL', true))
+    parts.push(g(900, 300, 1, sprite(v, 'turtle', 130, turtle), 'swimL', true))
     // Familiar reef life on and over the sand.
-    parts.push(g(300, 940, 1, anemone), g(290, 905, 1, `<g class="bob" style="animation-duration:4s">${clownfish}</g>`), g(318, 890, 0.8, `<g class="bob" style="animation-duration:5s;animation-delay:-2s">${clownfish}</g>`))
-    parts.push(g(700, 962, 1, starfish), g(1130, 955, 1, `<g class="bob" style="animation-duration:3s">${crab}</g>`), g(1280, 925, 0.9, octopus))
-    parts.push(g(210, 840, 1, `<g class="bob" style="animation-duration:6s">${seahorse}</g>`))
-    parts.push(g(1180, 240, 1, `<g class="bob" style="animation-duration:9s">${moonJelly}</g>`), g(1260, 430, 0.7, `<g class="bob" style="animation-duration:8s;animation-delay:-3s">${moonJelly}</g>`))
-    const sardines = scatter(14, 31)
-      .map(([x, y, r]) => g((x / 1600) * 220, (y / 1000) * 80, 0.35, `<g class="bob" style="animation-duration:${(2 + r * 2).toFixed(1)}s;animation-delay:-${(r * 3).toFixed(1)}s">${fish('#c9d6df')}</g>`, '', true))
+    parts.push(g(300, 940, 1, sprite(v, 'anemone', 92, anemone)), g(290, 905, 1, `<g class="bob" style="animation-duration:4s">${sprite(v, 'clownfish', 45, clownfish)}</g>`), g(318, 890, 0.8, `<g class="bob" style="animation-duration:5s;animation-delay:-2s">${sprite(v, 'clownfish', 45, clownfish)}</g>`))
+    parts.push(g(700, 962, 1, sprite(v, 'starfish', 44, starfish)), g(1130, 955, 1, `<g class="bob" style="animation-duration:3s">${sprite(v, 'crab', 70, crab)}</g>`), g(1280, 925, 0.9, sprite(v, 'octopus', 80, octopus)))
+    parts.push(g(210, 840, 1, `<g class="bob" style="animation-duration:6s">${sprite(v, 'seahorse', 42, seahorse)}</g>`))
+    parts.push(g(1180, 240, 1, `<g class="bob" style="animation-duration:9s">${sprite(v, 'moonJelly', 80, moonJelly)}</g>`), g(1260, 430, 0.7, `<g class="bob" style="animation-duration:8s;animation-delay:-3s">${sprite(v, 'moonJelly', 80, moonJelly)}</g>`))
+    const sardines = scatter(v.lite || painted ? 7 : 14, 31)
+      .map(([x, y, r]) => g((x / 1600) * 220, (y / 1000) * 80, 0.35, `<g class="bob" style="animation-duration:${(2 + r * 2).toFixed(1)}s;animation-delay:-${(r * 3).toFixed(1)}s">${sprite(v, 'sardine', 76, fish('#c9d6df'))}</g>`, '', true))
       .join('')
     parts.push(`<g transform="translate(700 170)"><g class="swimL" style="animation-duration:70s"><g class="shoal" style="animation-duration:9s">${sardines}</g></g></g>`)
     // The ray glides head-first along the floor, flapping, and turns round at the end of its run.
-    parts.push(g(480, 885, 1, `<g class="turnC"><g transform="rotate(90)"><g class="flapX">${stingray}</g></g></g>`, 'wanderC'))
+    parts.push(g(480, 885, 1, `<g class="turnC">${sprite(v, 'stingray', 128, `<g transform="rotate(90)"><g class="flapX">${stingray}</g></g>`)}</g>`, 'wanderC'))
     // The diver wanders, turning to face the way it swims; its bubbles rise from where it is.
-    parts.push(g(300, 420, 1, `<g class="turnA"><g class="bob">${diver}</g></g>${bubbles(20, -30, nb)}`, 'wanderA'))
-    parts.push(g(420, 940, 1.5, clam(specials.includes('진주조개'))))
+    parts.push(g(300, 420, 1, `<g class="turnA"><g class="bob">${sprite(v, 'diver', 320, diver)}</g></g>${bubbles(20, -30, nb)}`, 'wanderA'))
+    parts.push(g(420, 940, 1.5, sprite(v, specials.includes('진주조개') ? 'clamOpen' : 'clamClosed', 68, clam(specials.includes('진주조개')))))
   } else if (zone === 1) {
-    parts.push(g(700, 250, 0.9, whale, 'swimL', true))
-    parts.push(g(500, 560, 1.1, shark, 'swimR'))
-    parts.push(g(1000, 760, 0.6, fish('#456d8f'), 'swimR'), g(1060, 790, 0.5, fish('#456d8f'), 'swimR'))
+    parts.push(g(700, 250, 0.9, sprite(v, 'whale', 684, whale), 'swimL', true))
+    parts.push(g(500, 560, 1.1, sprite(v, 'shark', 294, shark), 'swimR'))
+    parts.push(g(1000, 760, 0.6, sprite(v, 'reefFish', 76, fish('#456d8f')), 'swimR'), g(1060, 790, 0.5, sprite(v, 'reefFish', 76, fish('#456d8f')), 'swimR'))
     const lanterns = [[0, 0], [50, -24], [44, 26], [100, 4], [150, -18], [140, 30], [200, 6]]
-      .map(([x, y]) => g(x ?? 0, y ?? 0, 1, lantern))
+      .map(([x, y]) => g(x ?? 0, y ?? 0, 1, sprite(v, 'lanternfish', 54, lantern)))
       .join('')
     parts.push(`<g transform="translate(260 420)"><g class="swimR" style="animation-duration:95s">${lanterns}</g></g>`)
-    parts.push(g(330, 760, 0.9, `<g class="bob">${sub(false)}</g>`))
+    parts.push(g(330, 760, 0.9, `<g class="bob">${sprite(v, 'sub', 340, sub(false))}</g>`))
     parts.push(bubbles(355, 680, nb))
   } else {
     // Marine snow everywhere below the twilight zone; glowing specks deeper still.
@@ -856,25 +1008,29 @@ function life(zone: number, pct: number, v: View): string {
     parts.push(`<g class="snowNear">${near}</g><g class="snowNear" style="animation-delay:-14s">${near}</g>`)
     if (zone === 2) {
       seabed('#0b1a2a')
-      parts.push(g(110, 880, 1, wreck), g(430, 905, 1.4, chest(specials.includes('난파선 보물'))))
-      parts.push(g(900, 360, 0.9, squid, 'swimL', true))
-      parts.push(g(1250, 300, 1, `<g class="bob" style="animation-delay:-2s">${combJelly}</g>`))
-      parts.push(g(420, 300, 0.8, `<g class="bob">${sub(true)}</g>`))
+      const treasure = specials.includes('난파선 보물')
+      // The sprites are centred, the hand art stands on its origin: each hand art is shifted back so both sit in the same place.
+      parts.push(g(335, 848, 1, sprite(v, 'wreck', 450, `<g transform="translate(-225 32)">${wreck}</g>`)))
+      parts.push(g(430, 905 - (treasure ? 42 : 34), 1.4, sprite(v, treasure ? 'chestOpen' : 'chestClosed', treasure ? 100 : 90, `<g transform="translate(0 ${treasure ? 30 : 24})">${chest(treasure)}</g>`)))
+      parts.push(g(900, 360, 0.9, sprite(v, 'squid', 440, squid), 'swimL', true))
+      parts.push(g(1250, 300, 1, `<g class="bob" style="animation-delay:-2s">${sprite(v, 'combJelly', 96, combJelly)}</g>`))
+      parts.push(g(420, 300, 0.8, `<g class="bob">${subBeam}${sprite(v, 'sub', 340, sub(true))}</g>`))
       parts.push(bubbles(440, 230, nb))
     } else if (zone === 3) {
       seabed('#050a12')
-      parts.push(g(300, 905, 1, vent))
-      parts.push(g(1230, 720, 1, `<g class="bob">${angler}</g>`))
-      parts.push(g(1250, 330, 1, `<g class="bob" style="animation-delay:-4s">${atolla}</g>`))
-      parts.push(g(720, 230, 1, `<g class="bob">${jelly('#b98cff')}</g>`))
-      parts.push(g(1080, 430, 0.8, `<g class="bob" style="animation-delay:-3s">${jelly('#6ff0e0')}</g>`))
-      parts.push(g(300, 330, 0.7, sub(true), 'swimR'))
+      parts.push(g(300, 790, 1, sprite(v, 'vent', 250, `<g transform="translate(0 115)">${vent}</g>`)))
+      parts.push(g(1230, 720, 1, `<g class="bob">${sprite(v, 'angler', 280, angler)}</g>`))
+      parts.push(g(1250, 330, 1, `<g class="bob" style="animation-delay:-4s"><g filter="url(#glowF)">${sprite(v, 'atolla', 130, atollaBody)}</g></g>`))
+      parts.push(g(720, 230, 1, `<g class="bob">${jelly(v, '#b98cff')}</g>`))
+      parts.push(g(1080, 430, 0.8, `<g class="bob" style="animation-delay:-3s">${jelly(v, '#6ff0e0')}</g>`))
+      parts.push(g(300, 330, 0.7, subBeam + sprite(v, 'sub', 340, sub(true)), 'swimR'))
     } else {
-      parts.push(`<path d="M0 1000V660L240 720L330 860L520 1000Z" fill="#05070c"/><path d="M1600 1000V640L1330 720L1180 860L1040 1000Z" fill="#05070c"/>`)
-      parts.push(g(900, 900, 0.9, snailfish, 'swimL', true), g(1100, 940, 0.7, snailfish, 'swimL', true), g(700, 860, 0.6, snailfish, 'swimL', true))
-      parts.push(g(560, 300, 0.7, `<g class="bob" style="animation-delay:-2s">${jelly('#ff8fd0')}</g>`))
-      parts.push(g(260, 380, 1, `<g class="bob" style="animation-duration:11s">${siphon}</g>`))
-      parts.push(g(480, 520, 0.7, `<g class="bob">${sub(true)}</g>`))
+      if (!painted) parts.push(`<path d="M0 1000V660L240 720L330 860L520 1000Z" fill="#05070c"/><path d="M1600 1000V640L1330 720L1180 860L1040 1000Z" fill="#05070c"/>`)
+      const snail = sprite(v, 'snailfish', 156, snailfish)
+      parts.push(g(900, 900, 0.9, snail, 'swimL', true), g(1100, 940, 0.7, snail, 'swimL', true), g(700, 860, 0.6, snail, 'swimL', true))
+      parts.push(g(560, 300, 0.7, `<g class="bob" style="animation-delay:-2s">${jelly(v, '#ff8fd0')}</g>`))
+      parts.push(g(535, 380, 1, `<g class="bob" style="animation-duration:11s"><g filter="url(#glowF)">${sprite(v, 'siphon', 500, `<g transform="translate(-275 0)">${siphonBody}</g>`)}</g></g>`))
+      parts.push(g(480, 520, 0.7, `<g class="bob">${subBeam}${sprite(v, 'sub', 340, sub(true))}</g>`))
       parts.push(bubbles(500, 470, nb))
     }
   }
@@ -882,53 +1038,53 @@ function life(zone: number, pct: number, v: View): string {
     if (name === '진주조개' || name === '난파선 보물') {
       // drawn in place above: the clam opens, the chest glitters
     } else if (name === '아기 바다거북') {
-      const babies = [0, 1, 2].map(i => g(-i * 70, (i % 2) * 18, 0.35, `<g class="bob" style="animation-duration:${3 + i}s">${turtle}</g>`)).join('')
+      const babies = [0, 1, 2].map(i => g(-i * 70, (i % 2) * 18, 0.35, `<g class="bob" style="animation-duration:${3 + i}s">${sprite(v, 'turtle', 130, turtle, true)}</g>`)).join('')
       parts.push(`<g transform="translate(260 560)"><g class="swimR" style="animation-duration:62s">${babies}</g></g>`)
     } else if (name === '산호 산란') {
-      parts.push(spawning)
+      parts.push(spawningOf(v.lite ? 14 : 44))
     } else if (name === '챌린저 해연 깃발') {
-      parts.push(g(1230, 950, 1.3, flag))
+      parts.push(seated(v, 'flag', FLAG_W, flag, 1230, 950, 1.3), g(1230, 950, 1.3, flagLabel))
     } else if (name === '돌고래 무리') {
-      const pod = [0, 1, 2].map(i => g(i * 150, (i % 2) * 40, 0.8, `<g class="porpoise" style="animation-delay:-${i * 1.1}s">${dolphin}</g>`)).join('')
+      const pod = [0, 1, 2].map(i => g(i * 150, (i % 2) * 40, 0.8, `<g class="porpoise" style="animation-delay:-${i * 1.1}s">${sprite(v, 'dolphin', 208, dolphin, true)}</g>`)).join('')
       parts.push(`<g transform="translate(450 150)"><g class="swimR" style="animation-duration:45s">${pod}</g></g>`)
     } else if (name === '상어') {
-      parts.push(g(640, 600, 1.3, shark, 'swimL', true))
+      parts.push(g(640, 600, 1.3, sprite(v, 'shark', 294, shark, true), 'swimL', true))
     } else if (name === '흰수염고래') {
-      parts.push(g(820, 250, 0.95, blueWhale, 'swimL', true))
+      parts.push(g(820, 250, 0.95, sprite(v, 'blueWhale', 932, blueWhale, true), 'swimL', true))
     } else if (name === '개복치') {
-      parts.push(g(1240, 340, 0.8, `<g class="bob" style="animation-duration:10s">${sunfish}</g>`))
+      parts.push(g(1240, 340, 0.8, `<g class="bob" style="animation-duration:10s">${sprite(v, 'sunfish', 212, sunfish, true)}</g>`))
     } else if (name === '산갈치') {
-      parts.push(g(700, 470, 0.9, `<g class="porpoise" style="animation-duration:9s">${oarfish}</g>`, 'swimR'))
+      parts.push(g(700, 470, 0.9, `<g class="porpoise" style="animation-duration:9s">${sprite(v, 'oarfish', 608, oarfish, true)}</g>`, 'swimR'))
     } else if (name === '덤보문어') {
-      parts.push(g(1240, 420, 1, `<g class="bob" style="animation-duration:5s">${dumbo}</g>`))
+      parts.push(g(1240, 420, 1, `<g class="bob" style="animation-duration:5s">${sprite(v, 'dumbo', 120, dumbo, true)}</g>`))
     } else if (name === '인어') {
-      parts.push(g(380, 380, 0.9, `<g class="porpoise" style="animation-duration:6s">${mermaid}</g>`, 'wanderA'))
+      parts.push(g(380, 380, 0.9, `<g class="porpoise" style="animation-duration:6s">${sprite(v, 'mermaid', 320, mermaid, true)}</g>`, 'wanderA'))
     } else if (name === '메갈로돈') {
-      parts.push(g(820, 520, 2.4, megalodon, 'swimL', true))
+      parts.push(g(820, 520, 2.4, sprite(v, 'megalodon', 294, megalodon, true), 'swimL', true))
     } else if (name === '크라켄') {
-      parts.push(kraken)
+      parts.push(g(KRAKEN_AT[0], KRAKEN_AT[1], 1, sprite(v, 'kraken', 440, `<g transform="translate(${-KRAKEN_AT[0]} ${-KRAKEN_AT[1]})">${kraken}</g>`, true), 'bob'))
     } else if (name === '아틀란티스 유적') {
-      parts.push(g(1210, 960, 1, atlantis), g(490, 960, 0.6, atlantis))
+      parts.push(seated(v, 'atlantis', 360, atlantis, 1210, 960, 1), seated(v, 'atlantis', 360, atlantis, 490, 960, 0.6))
     } else if (name === '심해 유령') {
-      parts.push(g(380, 420, 1, `<g class="porpoise" style="animation-duration:11s">${ghost}</g>`, 'wanderA'))
+      parts.push(g(380, 420, 1, `<g class="porpoise" style="animation-duration:11s">${sprite(v, 'ghost', 170, ghost, true)}</g>`, 'wanderA'))
     } else if (name === '야광 플랑크톤') {
-      parts.push(plankton)
+      parts.push(planktonOf(v.lite ? 8 : 60))
     } else if (name === '보름달') {
       parts.push(moonHalo)
     } else if (name === '불금 퍼레이드') {
       parts.push(`<g transform="translate(600 300)"><g class="swimR" style="animation-duration:40s">${parade}</g></g>`)
     } else if (name === '해파리 대발생') {
-      parts.push(scatter(8, 83).map(([x, y, r]) => g(300 + (x / 1600) * 1000, 120 + (y / 1000) * 500, 0.5 + r * 0.5, `<g class="bob" style="animation-duration:${(6 + r * 5).toFixed(1)}s">${moonJelly}</g>`)).join(''))
+      parts.push(scatter(v.lite ? 3 : 8, 83).map(([x, y, r]) => g(300 + (x / 1600) * 1000, 120 + (y / 1000) * 500, 0.5 + r * 0.5, `<g class="bob" style="animation-duration:${(6 + r * 5).toFixed(1)}s">${sprite(v, 'moonJelly', 80, moonJelly, true)}</g>`)).join(''))
     } else if (name === '방어 떼') {
-      const school = scatter(16, 97).map(([x, y, r]) => g((x / 1600) * 320, (y / 1000) * 120, 0.8, `<g class="bob" style="animation-duration:${(2 + r * 2).toFixed(1)}s">${yellowtail}</g>`)).join('')
+      const school = scatter(v.lite ? 8 : 16, 97).map(([x, y, r]) => g((x / 1600) * 320, (y / 1000) * 120, 0.8, `<g class="bob" style="animation-duration:${(2 + r * 2).toFixed(1)}s">${sprite(v, 'yellowtail', 76, yellowtail, true)}</g>`)).join('')
       parts.push(`<g transform="translate(400 500)"><g class="swimR" style="animation-duration:55s"><g class="shoal">${school}</g></g></g>`)
     } else if (name === '크리스마스 산호') {
-      parts.push(g(1250, 960, 1.1, xmasCoral))
+      parts.push(seated(v, 'xmasCoral', 120, xmasCoral, 1250, 960, 1.1))
     } else {
-      parts.push(visitorArt(name))
+      parts.push(visitorArt(v, name))
     }
   }
-  parts.push(frame(zone))
+  if (!painted) parts.push(frame(zone))
   return parts.join('')
 }
 
@@ -1003,26 +1159,53 @@ function hud(v: View): string {
   )
 }
 
+/**
+ * The backdrop: the zone's painted background under the animated scene, in one Svg (the app draws only one).
+ * A busy moment that would pass the Svg size limit falls back to the hand-drawn water for that drawing.
+ */
 export function sceneSvg(v: View): string {
+  const shown = v.previewPct ?? v.pct
+  const zone = zoneOf(shown)
+  if (at(BACKGROUNDS, zone).body === '') return buildScene({ ...v, backdrop: false }, '')
+  // The surface painting rides the waterline up as you sink; the water below it continues in its bottom colour.
+  const bg =
+    zone === 0
+      ? `<rect width="1600" height="1000" fill="${at(at(BACKGROUNDS, 0).stops, at(BACKGROUNDS, 0).stops.length - 1)}"/><g transform="translate(0 ${surfaceLine(shown) - SURFACE_LINE})">${backgroundLayer(0)}</g>`
+      : backgroundLayer(zone)
+  // Fallback ladder: painting with all sprites, only common sprites, then the same with thinner extras (lite), then hand art, then no painting.
+  const rungs: [boolean, Art][] = [[false, 'all'], [false, 'common'], [true, 'all'], [true, 'common'], [false, 'hand'], [true, 'hand']]
+  const from = rungs.findIndex(([, art]) => art === (v.art ?? 'all'))
+  let prev = Infinity
+  for (const [lite, art] of rungs.slice(from)) {
+    const painted = buildScene({ ...v, backdrop: true, lite, art }, bg)
+    // A rung not smaller than the one before (guests drawn with <use> turn into hand copies) is skipped.
+    if (painted.length >= prev) continue
+    prev = painted.length
+    if (painted.length < SVG_LIMIT) return painted
+  }
+  return buildScene({ ...v, backdrop: false, art: 'hand' }, '')
+}
+
+function buildScene(v: View, bgLayer: string): string {
   const shown = v.previewPct ?? v.pct
   const [topC, bottomC] = water(shown)
   // Tint the light veil with the water so deep zones read as a pale sea, not a grey band.
   const veil = mix(topC, '#ffffff', 0.86)
-  return (
+  const svg = (
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">` +
     `<style>${CSS}</style>` +
     `<linearGradient id="sea" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${topC}"/><stop offset="1" stop-color="${bottomC}"/></linearGradient>` +
     CAUSTICS_DEFS +
     DEFS +
-    `<rect width="1600" height="1000" fill="url(#sea)"/>` +
+    (v.backdrop ? bgLayer : `<rect width="1600" height="1000" fill="url(#sea)"/>`) +
     // A zone change crossfades the water colour; at rest (or under Reduce Motion) the overlay is invisible.
     (v.enter && v.fromPct !== undefined
       ? `<linearGradient id="seaFrom" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${water(v.fromPct)[0]}"/><stop offset="1" stop-color="${water(v.fromPct)[1]}"/></linearGradient><rect class="fadeOut" width="1600" height="1000" fill="url(#seaFrom)" opacity="0"/>`
       : '') +
-    (zoneOf(shown) <= 1 ? `<rect width="1600" height="300" fill="url(#topLight)" opacity="${zoneOf(shown) === 0 ? 1 : 0.4}"/>` : '') +
+    (zoneOf(shown) === 1 || zoneOf(shown) === 2 ? `<rect width="1600" height="300" fill="url(#topLight)" opacity="${zoneOf(shown) === 1 ? 1 : 0.4}"/>` : '') +
     `<g class="${v.enter === 'up' ? 'enUp' : v.enter === 'down' ? 'enDown' : ''}">${life(zoneOf(shown), shown, v)}</g>` +
     // Night in the shallow zones (20:00-05:00 Korea time): a moonlit blue over the scene.
-    (zoneOf(shown) <= 1 && isNight(v) ? `<rect width="1600" height="1000" fill="#06123a" opacity="${isFullMoon(v) ? 0.3 : 0.45}"/>` : '') +
+    (zoneOf(shown) >= 1 && zoneOf(shown) <= 2 && isNight(v) ? `<rect width="1600" height="1000" fill="#06123a" opacity="${isFullMoon(v) ? 0.3 : 0.45}"/>` : '') +
     `<rect width="1600" height="1000" fill="url(#vig)"/>` +
     (v.refilled ? refillBurst : '') +
     (v.enter ? rush(v.enter) : '') +
@@ -1034,4 +1217,5 @@ export function sceneSvg(v: View): string {
     hud(v) +
     `</svg>`
   )
+  return svg.replace('</style>', `</style><defs>${fishDefs(svg)}${spriteDefs(svg)}</defs>`)
 }
